@@ -25,7 +25,7 @@ Diğer alternatiflerin (LaunchNext, LaunchOS, Launchy, LaunchBack…) hepsi Swif
 | Bloklar | `block2` |
 | Bulanık arka plan | `NSVisualEffectView`, material `.fullScreenUI`, blending `.behindWindow` |
 | Global kısayol | `global-hotkey` |
-| Dört parmak kıstırma | Özel `MultitouchSupport` framework'ü, `CFBundle` (`objc2-core-foundation`) ile çalışma anında yüklenir; herkese açık API'si yok |
+| 3–5 parmak kıstırma | Özel `MultitouchSupport` framework'ü, `CFBundle` (`objc2-core-foundation`) ile çalışma anında yüklenir; herkese açık API'si yok |
 | Klasör izleme | `notify` (FSEvents) |
 | Bulanık arama | `nucleo-matcher` |
 | Kayıt | `serde`, `serde_json` |

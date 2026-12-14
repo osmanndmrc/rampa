@@ -57,8 +57,8 @@ impl Text {
             Self::Space => ("Space", "Boşluk"),
             Self::OpenAtLogin => ("Open at login", "Girişte başlat"),
             Self::Pinch => (
-                "Pinch with four fingers to open",
-                "Dört parmakla kıstırınca aç",
+                "Pinch with 3 or 4 fingers to open",
+                "3 veya 4 parmakla kıstırınca aç",
             ),
             Self::TrackpadSettings => ("Trackpad Settings…", "Trackpad Ayarları…"),
             Self::Reset => ("Restore Defaults", "Varsayılana Dön"),

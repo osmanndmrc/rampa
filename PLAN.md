@@ -36,7 +36,7 @@
 - [x] Açılış/kapanış animasyonu ("Hareketi Azalt" ayarına uyarak)
 
 ## Faz 5b — Trackpad hareketi
-- [x] Dört/beş parmakla kıstırınca açma, parmakları açınca kapama (ayarlardan kapatılabilir)
+- [x] Üç, dört ya da beş parmakla kıstırınca açma, parmakları açınca kapama (ayarlardan kapatılabilir)
 - [x] Uyku sonrası trackpad'i yeniden dinleme
 - [ ] Sonradan bağlanan harici trackpad'i beklemeden tanıma
 
