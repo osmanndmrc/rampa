@@ -12,11 +12,13 @@ use objc2_quartz_core::{
 
 use super::metrics::Metrics;
 use crate::catalog::{App, Icon};
+use crate::search::Haystack;
 
 const LABEL_FONT_SIZE: f64 = 13.0;
 
 pub struct IconLayer {
     pub app: App,
+    pub haystack: Haystack,
     root: Retained<CALayer>,
     icon: Retained<CALayer>,
     label: Retained<CATextLayer>,
@@ -45,6 +47,7 @@ impl IconLayer {
         root.addSublayer(&icon);
         root.addSublayer(&label);
         Self {
+            haystack: Haystack::new(&app),
             app,
             root,
             icon,
@@ -57,10 +60,15 @@ impl IconLayer {
     }
 
     pub fn place(&self, cell: NSRect, metrics: &Metrics, scale: f64) {
+        self.root.setHidden(false);
         self.root.setFrame(cell);
         self.icon.setFrame(metrics.icon());
         self.label.setFrame(metrics.label());
         self.label.setContentsScale(scale);
+    }
+
+    pub fn hide(&self) {
+        self.root.setHidden(true);
     }
 
     pub fn set_icon(&self, icon: &Icon) {

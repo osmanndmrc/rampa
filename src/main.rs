@@ -3,7 +3,12 @@
 mod app_delegate;
 mod catalog;
 mod grid;
+mod i18n;
 mod launch;
+mod menu;
+mod search;
+mod settings;
+mod settings_window;
 mod window;
 
 use anyhow::Context;
@@ -27,6 +32,8 @@ fn main() -> anyhow::Result<()> {
     let app = NSApplication::sharedApplication(mtm);
     // Matches LSUIElement, so `cargo run` behaves like the bundled app.
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+
+    app.setMainMenu(Some(&menu::main_menu(mtm)));
 
     // NSApplication holds its delegate weakly; this binding keeps it alive.
     let delegate = AppDelegate::new(mtm);

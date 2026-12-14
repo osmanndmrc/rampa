@@ -20,14 +20,14 @@
 - [x] Tıklayınca uygulamayı açma, boş alana tıklayınca kapanma
 
 ## Faz 3 — Arama ve klavye
-- [ ] Üstte arama çubuğu; açılınca odak onda, yazınca ızgara süzülür
-- [ ] `nucleo-matcher` ile bulanık eşleşme, Türkçe karakter duyarsız; özgün (İngilizce) adla da bulma
-- [ ] Ok tuşlarıyla seçim, Enter ile açma, Esc ile önce aramayı temizleme
+- [x] Üstte arama çubuğu; açılınca odak onda, yazınca ızgara süzülür
+- [x] `nucleo-matcher` ile bulanık eşleşme, Türkçe karakter duyarsız; özgün (İngilizce) adla da bulma
+- [x] Ok tuşlarıyla seçim, Enter ile açma, Esc ile önce aramayı temizleme
 
 ## Faz 4 — Ayarlar ve yerelleştirme
-- [ ] `settings.json`: sütun, satır, ikon boyutu, ad gösterimi
-- [ ] Ayarlar penceresi (⌘, ve dişli düğmesi), ızgarada canlı önizleme
-- [ ] TR + EN metinler
+- [x] `settings.json`: sütun, satır, ikon boyutu, ad gösterimi
+- [x] Ayarlar penceresi (⌘, ve dişli düğmesi), ızgarada canlı önizleme
+- [x] TR + EN metinler
 
 ## Faz 5 — Global kısayol
 - [ ] `global-hotkey` ile aç/kapa; kısayolu ayarlardan değiştirme

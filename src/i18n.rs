@@ -1,0 +1,74 @@
+//! User-visible strings in English and Turkish.
+
+use std::sync::LazyLock;
+
+use objc2::rc::Retained;
+use objc2_foundation::{NSLocale, NSString};
+
+static TURKISH: LazyLock<bool> = LazyLock::new(|| {
+    NSLocale::preferredLanguages()
+        .firstObject()
+        .is_some_and(|language| is_turkish(&language.to_string()))
+});
+
+#[derive(Debug, Clone, Copy)]
+pub enum Text {
+    Search,
+    NoResults,
+    Settings,
+    SettingsMenu,
+    Columns,
+    Rows,
+    IconSize,
+    ShowNames,
+    Reset,
+    Quit,
+    Edit,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+impl Text {
+    pub fn get(self) -> Retained<NSString> {
+        let (english, turkish) = self.translations();
+        NSString::from_str(if *TURKISH { turkish } else { english })
+    }
+
+    fn translations(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Search => ("Search", "Ara"),
+            Self::NoResults => ("No Results", "Sonuç Yok"),
+            Self::Settings => ("Rampa Settings", "Rampa Ayarları"),
+            Self::SettingsMenu => ("Settings…", "Ayarlar…"),
+            Self::Columns => ("Columns", "Sütun"),
+            Self::Rows => ("Rows", "Satır"),
+            Self::IconSize => ("Icon size", "İkon boyutu"),
+            Self::ShowNames => ("Show app names", "Uygulama adlarını göster"),
+            Self::Reset => ("Restore Defaults", "Varsayılana Dön"),
+            Self::Quit => ("Quit Rampa", "Rampa’dan Çık"),
+            Self::Edit => ("Edit", "Düzen"),
+            Self::Cut => ("Cut", "Kes"),
+            Self::Copy => ("Copy", "Kopyala"),
+            Self::Paste => ("Paste", "Yapıştır"),
+            Self::SelectAll => ("Select All", "Tümünü Seç"),
+        }
+    }
+}
+
+fn is_turkish(language: &str) -> bool {
+    language.split('-').next() == Some("tr")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_turkish;
+
+    #[test]
+    fn detects_turkish_with_and_without_a_region() {
+        assert!(is_turkish("tr"));
+        assert!(is_turkish("tr-TR"));
+        assert!(!is_turkish("en-TR"));
+    }
+}

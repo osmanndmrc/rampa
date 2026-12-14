@@ -5,7 +5,7 @@ mod metrics;
 mod paging;
 
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
@@ -13,18 +13,22 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{NSColor, NSEvent, NSEventPhase, NSView};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::{
-    CALayer, CAMediaTimingFunction, CATransaction, kCAMediaTimingFunctionEaseOut,
+    CALayer, CAMediaTimingFunction, CATextLayer, CATransaction, kCAAlignmentCenter,
+    kCAMediaTimingFunctionEaseOut,
 };
 
 use crate::catalog::{App, Icon};
+use crate::i18n::Text;
 use crate::launch;
+use crate::search::Searcher;
+use crate::settings::Settings;
 use crate::window::OverlayWindow;
 use icon_layer::IconLayer;
+pub use metrics::Direction;
 use metrics::Metrics;
 use paging::Pager;
 
-const LEFT_ARROW: u16 = 123;
-const RIGHT_ARROW: u16 = 124;
+const NO_RESULTS_FONT_SIZE: f64 = 28.0;
 const TURN_SECONDS: f64 = 0.35;
 /// A notched wheel sends bursts; one burst should turn one page.
 const WHEEL_PAUSE: Duration = Duration::from_millis(250);
@@ -33,11 +37,20 @@ pub struct Ivars {
     /// Holds every page side by side and moves as a whole.
     pages: Retained<CALayer>,
     dots: Retained<CALayer>,
+    selection: Retained<CALayer>,
+    no_results: Retained<CATextLayer>,
     state: RefCell<State>,
 }
 
 struct State {
     items: Vec<IconLayer>,
+    /// Indices into `items`, in display order.
+    shown: Vec<usize>,
+    query: String,
+    searcher: Searcher,
+    settings: Settings,
+    /// Positions below index into `shown`.
+    selected: Option<usize>,
     metrics: Metrics,
     pager: Pager,
     pressed: Option<usize>,
@@ -54,11 +67,6 @@ define_class!(
     pub struct GridView;
 
     impl GridView {
-        #[unsafe(method(acceptsFirstResponder))]
-        fn accepts_first_responder(&self) -> bool {
-            true
-        }
-
         #[unsafe(method(setFrameSize:))]
         fn set_frame_size(&self, size: NSSize) {
             // SAFETY: forwards the original argument to NSView.
@@ -78,17 +86,6 @@ define_class!(
             self.scroll(event);
         }
 
-        #[unsafe(method(keyDown:))]
-        fn key_down(&self, event: &NSEvent) {
-            match event.keyCode() {
-                LEFT_ARROW => self.change_page(|pager| pager.turn(-1)),
-                RIGHT_ARROW => self.change_page(|pager| pager.turn(1)),
-                // SAFETY: forwards the original event to NSView, which passes
-                // it on to the window.
-                _ => unsafe { msg_send![super(self), keyDown: event] },
-            }
-        }
-
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
             self.press(self.location(event));
@@ -102,13 +99,20 @@ define_class!(
 );
 
 impl GridView {
-    pub fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
+    pub fn new(mtm: MainThreadMarker, frame: NSRect, settings: Settings) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             pages: CALayer::new(),
             dots: CALayer::new(),
+            selection: selection_layer(),
+            no_results: no_results_layer(),
             state: RefCell::new(State {
                 items: Vec::new(),
-                metrics: Metrics::new(frame.size),
+                shown: Vec::new(),
+                query: String::new(),
+                searcher: Searcher::new(),
+                metrics: Metrics::new(frame.size, &settings),
+                settings,
+                selected: None,
                 pager: Pager::new(),
                 pressed: None,
                 last_wheel_turn: None,
@@ -120,6 +124,8 @@ impl GridView {
         let root = CALayer::new();
         root.addSublayer(&this.ivars().pages);
         root.addSublayer(&this.ivars().dots);
+        root.addSublayer(&this.ivars().no_results);
+        this.ivars().pages.addSublayer(&this.ivars().selection);
         // Setting the layer first makes this a layer-hosting view.
         this.setLayer(Some(&root));
         this.setWantsLayer(true);
@@ -141,9 +147,61 @@ impl GridView {
                 self.ivars().pages.addSublayer(item.layer());
             }
             state.items = items;
-            state.pressed = None;
+            state.filter();
         });
         self.relayout();
+    }
+
+    pub fn set_settings(&self, settings: Settings) {
+        self.ivars().state.borrow_mut().settings = settings;
+        self.relayout();
+    }
+
+    /// Shows only matching apps. An empty query shows all of them.
+    pub fn set_query(&self, query: &str) {
+        {
+            let mut state = self.ivars().state.borrow_mut();
+            let query = query.trim();
+            if state.query == query {
+                return;
+            }
+            state.query = query.to_owned();
+            state.filter();
+            state.pager.go_to(0);
+        }
+        self.relayout();
+    }
+
+    pub fn move_selection(&self, direction: Direction) {
+        let page = {
+            let mut state = self.ivars().state.borrow_mut();
+            let count = state.shown.len();
+            if count == 0 {
+                return;
+            }
+            let next = match state.selected {
+                Some(from) => state.metrics.step(from, direction, count),
+                None => state.pager.page() * state.metrics.per_page(),
+            };
+            state.selected = Some(next);
+            without_animation(|| self.show_selection(&state));
+            state.metrics.page_of(next)
+        };
+        self.change_page(|pager| pager.go_to(page));
+    }
+
+    pub fn change_page_by(&self, pages: isize) {
+        self.change_page(|pager| pager.turn(pages));
+    }
+
+    pub fn open_selected(&self) {
+        let path = {
+            let state = self.ivars().state.borrow();
+            state.selected.and_then(|index| state.path(index))
+        };
+        if let Some(path) = path {
+            self.open(&path);
+        }
     }
 
     pub fn set_icon(&self, path: &Path, icon: &Icon) {
@@ -160,15 +218,46 @@ impl GridView {
         without_animation(|| {
             let mut guard = self.ivars().state.borrow_mut();
             let state = &mut *guard;
-            state.metrics = Metrics::new(self.bounds().size);
-            let pages = Metrics::page_count(state.items.len());
+            state.metrics = Metrics::new(self.bounds().size, &state.settings);
+            let pages = state.metrics.page_count(state.shown.len());
             state.pager.resize(pages, state.metrics.size.width);
-            for (index, item) in state.items.iter().enumerate() {
-                item.place(state.metrics.cell(index), &state.metrics, scale);
+            for item in &state.items {
+                item.hide();
             }
+            for (position, &index) in state.shown.iter().enumerate() {
+                if let Some(item) = state.items.get(index) {
+                    item.place(state.metrics.cell(position), &state.metrics, scale);
+                }
+            }
+            self.show_selection(state);
+            self.show_no_results(state, scale);
             self.rebuild_dots(state);
             self.show_position(state);
         });
+    }
+
+    fn show_selection(&self, state: &State) {
+        let layer = &self.ivars().selection;
+        layer.setHidden(state.selected.is_none());
+        if let Some(index) = state.selected {
+            let cell = state.metrics.cell(index);
+            let mut frame = state.metrics.selection();
+            frame.origin.x += cell.origin.x;
+            frame.origin.y += cell.origin.y;
+            layer.setFrame(frame);
+            layer.setCornerRadius(frame.size.width * 0.22);
+        }
+    }
+
+    fn show_no_results(&self, state: &State, scale: f64) {
+        let size = state.metrics.size;
+        let layer = &self.ivars().no_results;
+        layer.setHidden(state.query.is_empty() || !state.shown.is_empty());
+        layer.setContentsScale(scale);
+        layer.setFrame(NSRect::new(
+            NSPoint::new(0.0, (size.height / 2.0).round()),
+            NSSize::new(size.width, NO_RESULTS_FONT_SIZE * 1.4),
+        ));
     }
 
     fn rebuild_dots(&self, state: &State) {
@@ -270,7 +359,7 @@ impl GridView {
     fn press(&self, point: NSPoint) {
         let mut state = self.ivars().state.borrow_mut();
         state.pressed = state.item_at(point);
-        if let Some(item) = state.pressed.and_then(|index| state.items.get(index)) {
+        if let Some(item) = state.pressed.and_then(|index| state.item(index)) {
             without_animation(|| item.set_pressed(true));
         }
     }
@@ -278,21 +367,19 @@ impl GridView {
     fn release(&self, point: NSPoint) {
         let mut state = self.ivars().state.borrow_mut();
         let pressed = state.pressed.take();
-        if let Some(item) = pressed.and_then(|index| state.items.get(index)) {
+        if let Some(item) = pressed.and_then(|index| state.item(index)) {
             item.set_pressed(false);
         }
         let released = state.item_at(point);
         let dot = state.metrics.dot_at(point, state.pager.pages());
         let path = released
             .filter(|_| released == pressed)
-            .and_then(|index| state.items.get(index))
-            .map(|item| item.app.path.clone());
+            .and_then(|index| state.path(index));
         // Everything below can call back into this view.
         drop(state);
 
         if let Some(path) = path {
-            self.dismiss_overlay();
-            launch::open(&path);
+            self.open(&path);
         } else if pressed.is_some() || released.is_some() {
             // Dragged off or onto an icon: not a click.
         } else if let Some(page) = dot {
@@ -300,6 +387,11 @@ impl GridView {
         } else {
             self.dismiss_overlay();
         }
+    }
+
+    fn open(&self, path: &Path) {
+        self.dismiss_overlay();
+        launch::open(path);
     }
 
     fn dismiss_overlay(&self) {
@@ -314,8 +406,53 @@ impl GridView {
 impl State {
     fn item_at(&self, point: NSPoint) -> Option<usize> {
         self.metrics
-            .item_at(point, self.pager.page(), self.items.len())
+            .item_at(point, self.pager.page(), self.shown.len())
     }
+
+    fn item(&self, position: usize) -> Option<&IconLayer> {
+        self.items.get(*self.shown.get(position)?)
+    }
+
+    fn path(&self, position: usize) -> Option<PathBuf> {
+        self.item(position).map(|item| item.app.path.clone())
+    }
+
+    /// Recomputes what is shown after the items or the query changed.
+    fn filter(&mut self) {
+        self.pressed = None;
+        if self.query.is_empty() {
+            self.shown = (0..self.items.len()).collect();
+            self.selected = None;
+        } else {
+            let names = self.items.iter().map(|item| &item.haystack);
+            self.shown = self.searcher.search(&self.query, names);
+            // Return opens the best match right away.
+            self.selected = (!self.shown.is_empty()).then_some(0);
+        }
+    }
+}
+
+fn selection_layer() -> Retained<CALayer> {
+    let layer = CALayer::new();
+    let color = NSColor::colorWithWhite_alpha(1.0, 0.2);
+    layer.setBackgroundColor(Some(&color.CGColor()));
+    layer.setHidden(true);
+    layer
+}
+
+fn no_results_layer() -> Retained<CATextLayer> {
+    let layer = CATextLayer::new();
+    let color = NSColor::colorWithWhite_alpha(1.0, 0.6);
+    layer.setForegroundColor(Some(&color.CGColor()));
+    layer.setFontSize(NO_RESULTS_FONT_SIZE);
+    // SAFETY: a constant that QuartzCore exports, and a plain string, which
+    // the text layer accepts.
+    unsafe {
+        layer.setAlignmentMode(kCAAlignmentCenter);
+        layer.setString(Some(&Text::NoResults.get()));
+    }
+    layer.setHidden(true);
+    layer
 }
 
 fn without_animation(change: impl FnOnce()) {

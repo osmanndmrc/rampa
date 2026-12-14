@@ -10,12 +10,15 @@ anyhow = "1"
 block2 = "0.6"
 dispatch2 = "0.3"
 log = "0.4"
+nucleo-matcher = "0.3"
 objc2 = "0.6"
 objc2-app-kit = "0.3"
 objc2-core-foundation = "0.3"
 objc2-core-graphics = "0.3"
 objc2-foundation = "0.3"
 objc2-quartz-core = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 oslog = { version = "0.2", default-features = false, features = ["logger"] }
 
 [lints.rust]

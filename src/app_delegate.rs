@@ -11,10 +11,15 @@ use objc2_app_kit::{NSApplication, NSApplicationDelegate};
 use objc2_foundation::NSNotification;
 
 use crate::catalog;
+use crate::settings::Settings;
+use crate::settings_window::SettingsWindow;
 use crate::window::OverlayWindow;
 
 pub struct Ivars {
     window: OnceCell<Retained<OverlayWindow>>,
+    settings_window: OnceCell<Retained<SettingsWindow>>,
+    /// Settings as they were at launch; windows track later changes.
+    settings: Settings,
 }
 
 define_class!(
@@ -25,6 +30,14 @@ define_class!(
     #[name = "RampaAppDelegate"]
     #[ivars = Ivars]
     pub struct AppDelegate;
+
+    impl AppDelegate {
+        // Sent by the menu and by the button on the overlay.
+        #[unsafe(method(showSettings:))]
+        fn show_settings(&self, _sender: Option<&NSObject>) {
+            self.settings_window().present(self.window().frame());
+        }
+    }
 
     // SAFETY: NSObjectProtocol has no safety requirements.
     unsafe impl NSObjectProtocol for AppDelegate {}
@@ -56,6 +69,8 @@ impl AppDelegate {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             window: OnceCell::new(),
+            settings_window: OnceCell::new(),
+            settings: Settings::load(),
         });
         // SAFETY: NSObject's `init` has this signature.
         unsafe { msg_send![super(this), init] }
@@ -80,10 +95,22 @@ impl AppDelegate {
         );
     }
 
+    fn settings_window(&self) -> &SettingsWindow {
+        self.ivars().settings_window.get_or_init(|| {
+            let grid = self.window().grid().cloned();
+            SettingsWindow::new(self.mtm(), self.ivars().settings, move |settings| {
+                if let Some(grid) = &grid {
+                    grid.set_settings(settings);
+                }
+                settings.save();
+            })
+        })
+    }
+
     fn window(&self) -> &OverlayWindow {
         self.ivars()
             .window
-            .get_or_init(|| OverlayWindow::new(self.mtm()))
+            .get_or_init(|| OverlayWindow::new(self.mtm(), self.ivars().settings))
     }
 }
 
