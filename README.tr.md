@@ -11,6 +11,7 @@
   <img src="https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-1c2b78" alt="Universal: Apple Silicon ve Intel">
   <img src="https://img.shields.io/badge/Rust-%25100-f97427?logo=rust" alt="Rust ile yazıldı">
   <a href="LICENSE"><img src="https://img.shields.io/badge/lisans-MIT-1c2b78" alt="MIT lisansı"></a>
+  <a href="https://buymeacoffee.com/osmanndmrc"><img src="https://img.shields.io/badge/Kahve%20%C4%B1smarla-FFDD00?logo=buymeacoffee&logoColor=black" alt="Bana bir kahve ısmarla"></a>
 </p>
 
 # Rampa
@@ -119,6 +120,10 @@ cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+## Destek
+
+Rampa ücretsiz ve açık kaynaklıdır. Beğendiysen [bana bir kahve ısmarlayabilirsin](https://buymeacoffee.com/osmanndmrc).
 
 ## Teşekkür
 

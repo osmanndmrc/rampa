@@ -11,6 +11,7 @@
   <img src="https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-1c2b78" alt="Universal: Apple Silicon and Intel">
   <img src="https://img.shields.io/badge/Rust-100%25-f97427?logo=rust" alt="Written in Rust">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1c2b78" alt="MIT license"></a>
+  <a href="https://buymeacoffee.com/osmanndmrc"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 </p>
 
 # Rampa
@@ -119,6 +120,10 @@ cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+## Support
+
+Rampa is free and open source. If you like it, you can [buy me a coffee](https://buymeacoffee.com/osmanndmrc).
 
 ## Credits
 
