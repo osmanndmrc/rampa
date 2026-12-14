@@ -42,7 +42,7 @@ Tamamen Rust ile yazıldı; AppKit ve Core Animation'ı doğrudan kullanır. Swi
 
 Rampa, Apple Silicon ya da Intel işlemcili bir Mac'te macOS 13 Ventura veya sonrasını gerektirir.
 
-1. `Rampa-<sürüm>.dmg` dosyasını bu deponun Releases sayfasından indir ya da [kendin derle](#derleme).
+1. `Rampa-<sürüm>.dmg` dosyasını [Releases sayfasından](https://github.com/osmanndmrc/rampa/releases/latest) indir ya da [kendin derle](#derleme).
 2. Dosyayı aç ve Rampa'yı Applications (Uygulamalar) klasörüne sürükle.
 3. Rampa'yı aç.
 

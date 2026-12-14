@@ -42,7 +42,7 @@ It is written entirely in Rust and talks to AppKit and Core Animation directly. 
 
 Rampa needs macOS 13 Ventura or later, on Apple Silicon or Intel.
 
-1. Download `Rampa-<version>.dmg` from the Releases page of this repository, or [build it yourself](#build).
+1. Download `Rampa-<version>.dmg` from the [Releases page](https://github.com/osmanndmrc/rampa/releases/latest), or [build it yourself](#build).
 2. Open it and drag Rampa into Applications.
 3. Open Rampa.
 
