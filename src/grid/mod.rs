@@ -225,6 +225,12 @@ impl GridView {
         self.relayout();
     }
 
+    /// Whether new apps would interrupt what the user is doing.
+    pub fn is_busy(&self) -> bool {
+        let state = self.ivars().state.borrow();
+        state.edit.active || state.edit.drag.is_some() || state.open.is_some()
+    }
+
     /// Rebuilds the sections and folders from the saved layout.
     fn apply_layout(&self, state: &mut State) {
         for folder in state.items.drain(state.keys.len()..) {

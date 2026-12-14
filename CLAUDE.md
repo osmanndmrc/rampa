@@ -85,7 +85,7 @@ open target/release/Rampa.app
 ## Veri konumları
 - Düzen: `~/Library/Application Support/Rampa/layout.json`
 - Ayarlar: `~/Library/Application Support/Rampa/settings.json`
-- İkon önbelleği: `~/Library/Caches/Rampa/icons/<bundle-id>-<mtime>.png`
+- İkon önbelleği: `~/Library/Caches/Rampa/icons/<bundle-id>-<mtime>-<look>.png` (`look`: sistemin ikon görünümü ayarları + macOS sürümünün özeti)
 - Eski Launchpad DB (yalnızca okunur): `$(getconf DARWIN_USER_DIR)com.apple.dock.launchpad/db/db`
 
 ## Çalışma şekli

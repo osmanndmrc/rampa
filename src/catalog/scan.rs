@@ -10,12 +10,12 @@ use objc2_foundation::NSString;
 use super::{App, bundle_info};
 
 /// Deep enough for vendor folders such as `/Applications/Vendor/Suite/X.app`.
-const MAX_DEPTH: usize = 3;
+pub const MAX_DEPTH: usize = 3;
 
-pub fn installed_apps() -> Vec<App> {
+pub fn installed_apps(roots: &[PathBuf]) -> Vec<App> {
     let mut seen = HashSet::new();
     let mut apps = Vec::new();
-    for path in roots().iter().flat_map(|root| find_bundles(root)) {
+    for path in roots.iter().flat_map(|root| find_bundles(root)) {
         // The same app can be reachable twice, for example through a symlink.
         let canonical = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         if !seen.insert(canonical) {
@@ -30,7 +30,8 @@ pub fn installed_apps() -> Vec<App> {
     sort_by_name(apps)
 }
 
-fn roots() -> Vec<PathBuf> {
+/// Some of these may not exist.
+pub fn roots() -> Vec<PathBuf> {
     let mut roots = vec![
         PathBuf::from("/Applications"),
         PathBuf::from("/System/Applications"),
