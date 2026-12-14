@@ -41,10 +41,10 @@
 - [ ] Sonradan bağlanan harici trackpad'i beklemeden tanıma
 
 ## Faz 6 — Düzen ve klasörler
-- [ ] `layout.json`: sayfalar, klasörler, atomik yazma, bozuk dosyada varsayılana dönme
-- [ ] Basılı tutunca düzenleme modu, sürükle-bırak, sayfalar arası taşıma
+- [x] `layout.json`: sayfalar, atomik yazma, bozuk dosyada varsayılana dönme
+- [x] Basılı tutunca düzenleme modu, sürükle-bırak, sayfalar arası taşıma
 - [ ] Klasör oluşturma, açma, adlandırma
-- [ ] Ayarlardan düzeni alfabetik sıfırlama
+- [x] Ayarlardan düzeni alfabetik sıfırlama
 
 ## Faz 7 — Canlı güncelleme
 - [ ] `notify` ile klasör izleme; eklenen ve silinen uygulamaları düzene yansıtma
