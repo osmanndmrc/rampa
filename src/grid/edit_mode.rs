@@ -9,7 +9,7 @@ use objc2_foundation::{NSNumber, NSPoint, NSTimer, ns_string};
 use objc2_quartz_core::{CABasicAnimation, CALayer, CAMediaTiming};
 
 use super::icon_layer::IconLayer;
-use super::{GridView, State, animated, folder, metrics, reduce_motion, without_animation};
+use super::{GridView, State, animated, fly, folder, metrics, reduce_motion, without_animation};
 use crate::layout::{self, Folder};
 
 /// Holding an icon this long starts the edit mode.
@@ -373,12 +373,12 @@ impl GridView {
             }
         }
 
+        let mut dropped_at = drag.centre();
+        dropped_at.x += state.pager.offset();
         if let Some(icon) = state.items.get(drag.item) {
             without_animation(|| {
                 self.ivars().pages.addSublayer(icon.layer());
-                let centre = drag.centre();
-                icon.layer()
-                    .setPosition(NSPoint::new(centre.x + state.pager.offset(), centre.y));
+                icon.layer().setPosition(dropped_at);
             });
         }
         animated(SHIFT_SECONDS, || {
@@ -390,6 +390,9 @@ impl GridView {
             }
             self.arrange(state);
         });
+        if let Some(icon) = state.items.get(drag.item) {
+            fly(icon.layer(), dropped_at, SHIFT_SECONDS);
+        }
         created
     }
 

@@ -13,6 +13,7 @@ use objc2_quartz_core::{
 };
 
 use super::metrics::{self, Metrics};
+use super::without_animation;
 use crate::catalog::{App, Icon};
 use crate::i18n::Text;
 use crate::layout::Folder;
@@ -52,6 +53,8 @@ impl IconLayer {
 
     fn new(content: Content, _mtm: MainThreadMarker) -> Self {
         let root = CALayer::new();
+        // Until the tile is placed for the first time.
+        root.setHidden(true);
         let plate = CALayer::new();
         let color = NSColor::colorWithWhite_alpha(1.0, 0.22);
         plate.setBackgroundColor(Some(&color.CGColor()));
@@ -143,8 +146,18 @@ impl IconLayer {
         &self.root
     }
 
-    /// Works for scaled tiles as well, unlike setting the frame.
+    /// Uses the current transaction, but a tile that was hidden appears in its
+    /// place right away instead of moving there from an old one.
     pub fn place(&self, cell: NSRect, metrics: &Metrics, scale: f64) {
+        if self.root.isHidden() {
+            without_animation(|| self.set_place(cell, metrics, scale));
+        } else {
+            self.set_place(cell, metrics, scale);
+        }
+    }
+
+    /// Works for scaled tiles as well, unlike setting the frame.
+    fn set_place(&self, cell: NSRect, metrics: &Metrics, scale: f64) {
         self.root.setHidden(false);
         self.root
             .setBounds(NSRect::new(NSPoint::new(0.0, 0.0), cell.size));

@@ -18,7 +18,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_clas
 use objc2_app_kit::{
     NSAccessibilityGroupRole, NSColor, NSEvent, NSEventPhase, NSView, NSWorkspace,
 };
-use objc2_foundation::{NSArray, NSNumber, NSPoint, NSRect, NSSize, NSString, ns_string};
+use objc2_foundation::{NSArray, NSNumber, NSPoint, NSRect, NSSize, NSString, NSValue, ns_string};
 use objc2_quartz_core::{
     CABasicAnimation, CALayer, CAMediaTiming, CAMediaTimingFunction, CATextLayer, CATransaction,
     kCAAlignmentCenter, kCAMediaTimingFunctionEaseOut,
@@ -710,11 +710,30 @@ fn without_animation(change: impl FnOnce()) {
 fn animated(seconds: f64, change: impl FnOnce()) {
     CATransaction::begin();
     CATransaction::setAnimationDuration(seconds);
-    // SAFETY: a constant that QuartzCore exports on all systems.
-    let ease_out = unsafe { kCAMediaTimingFunctionEaseOut };
-    CATransaction::setAnimationTimingFunction(Some(&CAMediaTimingFunction::functionWithName(
-        ease_out,
-    )));
+    CATransaction::setAnimationTimingFunction(Some(&ease_out()));
     change();
     CATransaction::commit();
+}
+
+/// Moves a layer from `origin` to where it is now.
+///
+/// An implicit animation would start where the layer was last drawn. That is
+/// the corner of the screen for a layer that was never shown, even if its
+/// position was changed first.
+fn fly(layer: &CALayer, origin: NSPoint, seconds: f64) {
+    let key = ns_string!("position");
+    let flight = CABasicAnimation::animationWithKeyPath(Some(key));
+    // SAFETY: the position is animated with points.
+    unsafe {
+        flight.setFromValue(Some(&NSValue::new(origin)));
+        flight.setToValue(Some(&NSValue::new(layer.position())));
+    }
+    flight.setDuration(seconds);
+    flight.setTimingFunction(Some(&ease_out()));
+    layer.addAnimation_forKey(&flight, Some(key));
+}
+
+fn ease_out() -> Retained<CAMediaTimingFunction> {
+    // SAFETY: a constant that QuartzCore exports on all systems.
+    CAMediaTimingFunction::functionWithName(unsafe { kCAMediaTimingFunctionEaseOut })
 }

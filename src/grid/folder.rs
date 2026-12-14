@@ -4,7 +4,7 @@ use objc2::DefinedClass;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use super::icon_layer::{IconLayer, PREVIEWS};
-use super::{GridView, State, animated, metrics, reduce_motion, without_animation};
+use super::{GridView, State, fly, metrics, reduce_motion, without_animation};
 use crate::layout::{Arrangement, Folder, Layout};
 
 const OPEN_SECONDS: f64 = 0.28;
@@ -32,15 +32,12 @@ impl GridView {
             state.next_page = Some(0);
             state.selected = None;
             state.clear_pressed();
-            without_animation(|| {
-                self.arrange(state);
-                if !reduce_motion() {
-                    for app in apps.iter().filter_map(|app| state.items.get(*app)) {
-                        app.layer().setPosition(origin);
-                    }
+            without_animation(|| self.arrange(state));
+            if !reduce_motion() {
+                for app in apps.iter().filter_map(|app| state.items.get(*app)) {
+                    fly(app.layer(), origin, OPEN_SECONDS);
                 }
-            });
-            animated(OPEN_SECONDS, || self.arrange(state));
+            }
             (name, title_frame(state.metrics.panel()))
         };
         if let Some(overlay) = self.overlay() {
