@@ -1,0 +1,26 @@
+[package]
+name = "rampa"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A native Rust replacement for the classic macOS Launchpad"
+
+[dependencies]
+anyhow = "1"
+log = "0.4"
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-foundation = "0.3"
+oslog = { version = "0.2", default-features = false, features = ["logger"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
