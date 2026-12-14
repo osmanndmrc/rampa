@@ -1,7 +1,7 @@
 //! The full-screen, borderless, blurred overlay window.
 
 use std::cell::{Cell, OnceCell};
-use std::ptr::NonNull;
+use std::ptr::{self, NonNull};
 
 use block2::{DynBlock, RcBlock};
 
@@ -12,12 +12,12 @@ use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance, NSAppearanceCustomization,
     NSAppearanceNameDarkAqua, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType,
     NSButton, NSColor, NSControl, NSControlSize, NSControlTextEditingDelegate, NSEvent,
-    NSFocusRingType, NSImage, NSPopUpMenuWindowLevel, NSScreen, NSSearchField,
-    NSSearchFieldDelegate, NSTextFieldDelegate, NSTextView, NSVisualEffectBlendingMode,
-    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
-    NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
+    NSFocusRingType, NSFont, NSFontWeightSemibold, NSImage, NSPopUpMenuWindowLevel, NSScreen,
+    NSSearchField, NSSearchFieldDelegate, NSTextAlignment, NSTextField, NSTextFieldDelegate,
+    NSTextView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
+    NSVisualEffectView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
-use objc2_foundation::{NSNotification, NSPoint, NSRect, NSSize, ns_string};
+use objc2_foundation::{NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string};
 
 use crate::grid::{Direction, GridView};
 use crate::i18n::Text;
@@ -43,6 +43,8 @@ pub struct Ivars {
 struct Content {
     grid: Retained<GridView>,
     search: Retained<NSSearchField>,
+    /// Editable name of the open folder.
+    title: Retained<NSTextField>,
 }
 
 define_class!(
@@ -76,13 +78,32 @@ define_class!(
     // SAFETY: the method signatures match NSControlTextEditingDelegate.
     unsafe impl NSControlTextEditingDelegate for OverlayWindow {
         #[unsafe(method(controlTextDidChange:))]
-        fn text_did_change(&self, _notification: &NSNotification) {
-            self.sync_query();
+        fn text_did_change(&self, notification: &NSNotification) {
+            let Some(Content { grid, title, .. }) = self.content() else {
+                return;
+            };
+            let changed = notification.object();
+            if changed.is_some_and(|field| ptr::addr_eq(&*field, Retained::as_ptr(title))) {
+                grid.rename_folder(&title.stringValue().to_string());
+            } else {
+                self.sync_query();
+            }
         }
 
         #[unsafe(method(control:textView:doCommandBySelector:))]
-        fn do_command(&self, _control: &NSControl, _text: &NSTextView, command: Sel) -> bool {
-            self.handle_command(command)
+        fn do_command(&self, control: &NSControl, _text: &NSTextView, command: Sel) -> bool {
+            let is_title = self
+                .content()
+                .is_some_and(|content| ptr::addr_eq(control, Retained::as_ptr(&content.title)));
+            if is_title {
+                let done = command == sel!(insertNewline:) || command == sel!(cancelOperation:);
+                if done {
+                    self.focus_search();
+                }
+                done
+            } else {
+                self.handle_command(command)
+            }
         }
     }
 
@@ -143,13 +164,18 @@ impl OverlayWindow {
         // never outlives it.
         unsafe { search.setDelegate(Some(ProtocolObject::from_ref(&*window))) };
         blur.addSubview(&search);
+        let title = title_field(mtm);
+        // SAFETY: as above.
+        unsafe { title.setDelegate(Some(ProtocolObject::from_ref(&*window))) };
+        blur.addSubview(&title);
         if let Some(button) = settings_button(mtm, frame.size) {
             blur.addSubview(&button);
         }
-        window
-            .ivars()
-            .content
-            .get_or_init(|| Content { grid, search });
+        window.ivars().content.get_or_init(|| Content {
+            grid,
+            search,
+            title,
+        });
         window
     }
 
@@ -163,7 +189,7 @@ impl OverlayWindow {
 
     /// Passes the text of the search field to the grid.
     fn sync_query(&self) {
-        if let Some(Content { grid, search }) = self.content() {
+        if let Some(Content { grid, search, .. }) = self.content() {
             grid.set_query(&search.stringValue().to_string());
         }
     }
@@ -175,10 +201,41 @@ impl OverlayWindow {
         }
     }
 
+    fn focus_search(&self) {
+        if let Some(Content { search, .. }) = self.content() {
+            self.makeFirstResponder(Some(search));
+        }
+    }
+
+    /// Shows the name of the folder that was just opened.
+    pub fn show_title(&self, name: &str, frame: NSRect, edit: bool) {
+        let Some(Content { title, .. }) = self.content() else {
+            return;
+        };
+        title.setStringValue(&NSString::from_str(name));
+        title.setFrame(frame);
+        title.setHidden(false);
+        if edit {
+            // SAFETY: no sender is needed.
+            unsafe { title.selectText(None) };
+        }
+    }
+
+    pub fn hide_title(&self) {
+        let Some(Content { title, .. }) = self.content() else {
+            return;
+        };
+        // Also ends editing. Typing then goes to the search again.
+        if title.currentEditor().is_some() {
+            self.focus_search();
+        }
+        title.setHidden(true);
+    }
+
     /// Keys typed into the search field also drive the grid. Returns whether
     /// the key was used.
     fn handle_command(&self, command: Sel) -> bool {
-        let Some(Content { grid, search }) = self.content() else {
+        let Some(Content { grid, search, .. }) = self.content() else {
             return false;
         };
         if command == sel!(moveLeft:) {
@@ -196,8 +253,8 @@ impl OverlayWindow {
         } else if command == sel!(insertNewline:) {
             grid.open_selected();
         } else if command == sel!(cancelOperation:) {
-            if grid.cancel_edit() {
-                // Esc first ends a drag or the edit mode.
+            if grid.cancel_edit() || grid.close_folder() {
+                // Esc first ends a drag or the edit mode, then closes a folder.
             } else if search.stringValue().is_empty() {
                 self.dismiss();
             } else {
@@ -223,9 +280,7 @@ impl OverlayWindow {
             self.setAlphaValue(0.0);
         }
         self.makeKeyAndOrderFront(None);
-        if let Some(Content { search, .. }) = self.content() {
-            self.makeFirstResponder(Some(search));
-        }
+        self.focus_search();
         self.fade(1.0, FADE_IN, None);
         if appearing {
             self.zoom(ZOOMED, 1.0, FADE_IN);
@@ -261,6 +316,9 @@ impl OverlayWindow {
                 this.orderOut(None);
                 NSApplication::sharedApplication(this.mtm()).hide(None);
                 this.clear_search();
+                if let Some(grid) = this.grid() {
+                    grid.close_folder();
+                }
             }
         });
         self.fade(0.0, FADE_OUT, Some(&finished));
@@ -305,6 +363,23 @@ fn search_field(mtm: MainThreadMarker, container: NSSize) -> Retained<NSSearchFi
             | NSAutoresizingMaskOptions::ViewMaxXMargin
             | NSAutoresizingMaskOptions::ViewMinYMargin,
     );
+    field
+}
+
+fn title_field(mtm: MainThreadMarker) -> Retained<NSTextField> {
+    let field = NSTextField::initWithFrame(
+        NSTextField::alloc(mtm),
+        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(100.0, 40.0)),
+    );
+    field.setBezeled(false);
+    field.setDrawsBackground(false);
+    field.setFocusRingType(NSFocusRingType::None);
+    field.setAlignment(NSTextAlignment::Center);
+    // SAFETY: a constant that AppKit exports on all supported systems.
+    let weight = unsafe { NSFontWeightSemibold };
+    field.setFont(Some(&NSFont::systemFontOfSize_weight(28.0, weight)));
+    field.setTextColor(Some(&NSColor::whiteColor()));
+    field.setHidden(true);
     field
 }
 

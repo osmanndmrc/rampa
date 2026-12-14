@@ -14,12 +14,15 @@ const TOP_MARGIN: f64 = 0.10;
 /// Room for the page dots.
 const BOTTOM_MARGIN: f64 = 0.10;
 const SIDE_MARGIN: f64 = 0.08;
+const PANEL_PADDING: f64 = 28.0;
 const DOT_SIZE: f64 = 8.0;
 const DOT_SPACING: f64 = 22.0;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Metrics {
     pub size: NSSize,
+    /// Where the cells are on each page.
+    area: NSRect,
     icon: f64,
     cell: NSSize,
     columns: usize,
@@ -42,6 +45,10 @@ impl Metrics {
             size.width * (1.0 - 2.0 * SIDE_MARGIN) / columns as f64,
             size.height * (1.0 - TOP_MARGIN - BOTTOM_MARGIN) / rows as f64,
         );
+        let area = NSRect::new(
+            NSPoint::new(size.width * SIDE_MARGIN, size.height * BOTTOM_MARGIN),
+            NSSize::new(cell.width * columns as f64, cell.height * rows as f64),
+        );
         let names = settings.show_names;
         let label = if names { LABEL_HEIGHT + LABEL_GAP } else { 0.0 };
         let largest = (cell.width * 0.8)
@@ -49,12 +56,43 @@ impl Metrics {
             .clamp(0.0, MAX_ICON);
         Self {
             size,
+            area,
             icon: (largest * f64::from(settings.icon_size) / 100.0).floor(),
             cell,
             columns,
             rows,
             names,
         }
+    }
+
+    /// Layout of an open folder: cells as large as in the main grid, but only
+    /// as many as needed, in the middle of the screen.
+    pub fn folder(size: NSSize, settings: &Settings, apps: usize) -> Self {
+        let main = Self::new(size, settings);
+        let wanted = (apps as f64 * 1.6).sqrt().ceil() as usize;
+        let columns = wanted.max(apps.clamp(1, 3)).min(main.columns);
+        let rows = apps.div_ceil(columns).clamp(1, main.rows);
+        let area = NSSize::new(
+            main.cell.width * columns as f64,
+            main.cell.height * rows as f64,
+        );
+        Self {
+            area: NSRect::new(
+                NSPoint::new(
+                    ((size.width - area.width) / 2.0).round(),
+                    ((size.height - area.height) / 2.0).round(),
+                ),
+                area,
+            ),
+            columns,
+            rows,
+            ..main
+        }
+    }
+
+    /// Background of an open folder.
+    pub fn panel(&self) -> NSRect {
+        inset(self.area, -PANEL_PADDING)
     }
 
     pub fn per_page(&self) -> usize {
@@ -69,15 +107,21 @@ impl Metrics {
         self.columns
     }
 
-    /// Cell of the page nearest to `point` (view coordinates).
-    pub fn position_at(&self, point: NSPoint) -> usize {
-        let top = self.size.height * (1.0 - TOP_MARGIN);
-        let column = (point.x - self.size.width * SIDE_MARGIN) / self.cell.width;
+    /// Cell of the page nearest to `point` (view coordinates), and how far
+    /// the point is from its centre.
+    pub fn nearest(&self, point: NSPoint) -> (usize, NSPoint) {
+        let top = self.area.origin.y + self.area.size.height;
+        let column = (point.x - self.area.origin.x) / self.cell.width;
         let row = (top - point.y) / self.cell.height;
         // Casting saturates, so anything left of or above the grid becomes 0.
         let column = (column as usize).min(self.columns - 1);
         let row = (row as usize).min(self.rows - 1);
-        row * self.columns + column
+        let position = row * self.columns + column;
+        let centre = centre(self.cell(position));
+        (
+            position,
+            NSPoint::new(point.x - centre.x, point.y - centre.y),
+        )
     }
 
     /// Highlight behind the selected item, inside its cell.
@@ -98,9 +142,9 @@ impl Metrics {
         let row = (index % self.per_page() / self.columns) as f64;
         NSRect::new(
             NSPoint::new(
-                (page * self.size.width + self.size.width * SIDE_MARGIN + column * self.cell.width)
+                (page * self.size.width + self.area.origin.x + column * self.cell.width).round(),
+                (self.area.origin.y + self.area.size.height - (row + 1.0) * self.cell.height)
                     .round(),
-                (self.size.height * (1.0 - TOP_MARGIN) - (row + 1.0) * self.cell.height).round(),
             ),
             self.cell,
         )
@@ -178,6 +222,44 @@ impl Metrics {
     }
 }
 
+pub fn centre(rect: NSRect) -> NSPoint {
+    NSPoint::new(
+        rect.origin.x + rect.size.width / 2.0,
+        rect.origin.y + rect.size.height / 2.0,
+    )
+}
+
+pub fn contains(rect: NSRect, point: NSPoint) -> bool {
+    (rect.origin.x..=rect.origin.x + rect.size.width).contains(&point.x)
+        && (rect.origin.y..=rect.origin.y + rect.size.height).contains(&point.y)
+}
+
+fn inset(rect: NSRect, by: f64) -> NSRect {
+    NSRect::new(
+        NSPoint::new(rect.origin.x + by, rect.origin.y + by),
+        NSSize::new(rect.size.width - 2.0 * by, rect.size.height - 2.0 * by),
+    )
+}
+
+/// The visible part of an app icon, without its transparent margin.
+pub fn artwork(icon: NSRect) -> NSRect {
+    inset(icon, icon.size.width * 0.0975)
+}
+
+/// Position of a small app icon on a folder, in rows of three.
+pub fn preview(plate: NSSize, index: usize) -> NSRect {
+    let margin = plate.width * 0.1;
+    let side = (plate.width - 2.0 * margin) / 3.0;
+    let (column, row) = ((index % 3) as f64, (index / 3) as f64);
+    NSRect::new(
+        NSPoint::new(
+            margin + column * side,
+            plate.height - margin - (row + 1.0) * side,
+        ),
+        NSSize::new(side, side),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,14 +335,34 @@ mod tests {
     fn finds_the_nearest_cell() {
         let m = metrics();
         for index in [0, 6, 17, 34] {
-            let cell = m.cell(index);
-            let centre = NSPoint::new(
-                cell.origin.x + cell.size.width / 2.0,
-                cell.origin.y + cell.size.height / 2.0,
-            );
-            assert_eq!(m.position_at(centre), index);
+            let centre = centre(m.cell(index));
+            let (position, offset) = m.nearest(NSPoint::new(centre.x + 5.0, centre.y - 3.0));
+            assert_eq!(position, index);
+            assert_eq!((offset.x, offset.y), (5.0, -3.0));
         }
-        assert_eq!(m.position_at(NSPoint::new(-50.0, 2000.0)), 0);
-        assert_eq!(m.position_at(NSPoint::new(5000.0, -50.0)), 34);
+        assert_eq!(m.nearest(NSPoint::new(-50.0, 2000.0)).0, 0);
+        assert_eq!(m.nearest(NSPoint::new(5000.0, -50.0)).0, 34);
+    }
+
+    #[test]
+    fn open_folders_are_centred_and_fit() {
+        let settings = Settings::default();
+        let size = NSSize::new(1440.0, 900.0);
+        for apps in [1, 2, 5, 12, 35, 200] {
+            let m = Metrics::folder(size, &settings, apps);
+            assert!(m.per_page() >= apps.min(35), "{apps}");
+            assert!((centre(m.panel()).x - 720.0).abs() <= 1.0, "{apps}");
+            assert!(m.panel().origin.y >= 0.0, "{apps}");
+            assert!(contains(m.panel(), centre(m.cell(0))), "{apps}");
+            assert_eq!(m.cell(0).size, metrics().cell(0).size);
+        }
+    }
+
+    #[test]
+    fn previews_stay_on_the_folder() {
+        let plate = NSSize::new(100.0, 100.0);
+        let area = NSRect::new(NSPoint::new(0.0, 0.0), plate);
+        assert!((0..9).all(|index| contains(area, centre(preview(plate, index)))));
+        assert!(preview(plate, 0).origin.y > preview(plate, 3).origin.y);
     }
 }

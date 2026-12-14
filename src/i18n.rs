@@ -15,6 +15,9 @@ static TURKISH: LazyLock<bool> = LazyLock::new(|| {
 pub enum Text {
     Search,
     NoResults,
+    Folder,
+    Applications,
+    Page,
     Settings,
     SettingsMenu,
     Columns,
@@ -51,6 +54,9 @@ impl Text {
         match self {
             Self::Search => ("Search", "Ara"),
             Self::NoResults => ("No Results", "Sonuç Yok"),
+            Self::Folder => ("Folder", "Klasör"),
+            Self::Applications => ("Applications", "Uygulamalar"),
+            Self::Page => ("Page", "Sayfa"),
             Self::Settings => ("Rampa Settings", "Rampa Ayarları"),
             Self::SettingsMenu => ("Settings…", "Ayarlar…"),
             Self::Columns => ("Columns", "Sütun"),

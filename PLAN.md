@@ -43,7 +43,7 @@
 ## Faz 6 — Düzen ve klasörler
 - [x] `layout.json`: sayfalar, atomik yazma, bozuk dosyada varsayılana dönme
 - [x] Basılı tutunca düzenleme modu, sürükle-bırak, sayfalar arası taşıma
-- [ ] Klasör oluşturma, açma, adlandırma
+- [x] Klasör oluşturma, açma, adlandırma, dışarı sürükleme
 - [x] Ayarlardan düzeni alfabetik sıfırlama
 
 ## Faz 7 — Canlı güncelleme
@@ -54,6 +54,6 @@
 - [ ] SQLite veritabanını salt okunur açıp sayfa ve klasörleri içe aktarma
 
 ## Faz 9 — Yayın
-- [ ] VoiceOver erişilebilirliği
+- [x] VoiceOver erişilebilirliği
 - [ ] Uygulama ikonu, README
 - [ ] CI, universal binary, DMG, GitHub Release

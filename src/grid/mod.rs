@@ -1,6 +1,8 @@
 //! The paged icon grid.
 
+mod accessibility;
 mod edit_mode;
+mod folder;
 mod icon_layer;
 mod metrics;
 mod paging;
@@ -8,13 +10,15 @@ mod slots;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSColor, NSEvent, NSEventPhase, NSView};
-use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, ns_string};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
+use objc2_app_kit::{
+    NSAccessibilityGroupRole, NSColor, NSEvent, NSEventPhase, NSView, NSWorkspace,
+};
+use objc2_foundation::{NSArray, NSNumber, NSPoint, NSRect, NSSize, NSString, ns_string};
 use objc2_quartz_core::{
     CABasicAnimation, CALayer, CAMediaTiming, CAMediaTimingFunction, CATextLayer, CATransaction,
     kCAAlignmentCenter, kCAMediaTimingFunctionEaseOut,
@@ -23,10 +27,11 @@ use objc2_quartz_core::{
 use crate::catalog::{App, Icon};
 use crate::i18n::Text;
 use crate::launch;
-use crate::layout::{self, Layout};
+use crate::layout::{self, Folder, Layout};
 use crate::search::Searcher;
 use crate::settings::Settings;
 use crate::window::OverlayWindow;
+use accessibility::Element;
 use edit_mode::Edit;
 use icon_layer::IconLayer;
 pub use metrics::Direction;
@@ -45,14 +50,17 @@ pub struct Ivars {
     /// Holds every page side by side and moves as a whole.
     pages: Retained<CALayer>,
     dots: Retained<CALayer>,
+    /// Background of an open folder.
+    panel: Retained<CALayer>,
     selection: Retained<CALayer>,
     no_results: Retained<CATextLayer>,
     state: RefCell<State>,
 }
 
 struct State {
+    /// All apps, followed by the folders.
     items: Vec<IconLayer>,
-    /// Identify `items` in the saved layout.
+    /// Identify the apps in the saved layout.
     keys: Vec<String>,
     layout: Layout,
     /// The layout as indices into `items`.
@@ -60,6 +68,11 @@ struct State {
     /// What is on screen: the layout, a drag preview or search results.
     slots: Slots,
     edit: Edit,
+    /// The open folder and the page to return to.
+    open: Option<usize>,
+    main_page: usize,
+    /// Page to show after the next arranging.
+    next_page: Option<usize>,
     query: String,
     searcher: Searcher,
     settings: Settings,
@@ -69,6 +82,8 @@ struct State {
     metrics: Metrics,
     pager: Pager,
     last_wheel_turn: Option<Instant>,
+    /// What VoiceOver sees of the visible page.
+    elements: Vec<Retained<Element>>,
 }
 
 define_class!(
@@ -114,6 +129,27 @@ define_class!(
         fn mouse_up(&self, event: &NSEvent) {
             self.release(self.location(event));
         }
+
+        #[unsafe(method(isAccessibilityElement))]
+        fn is_accessibility_element(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method_id(accessibilityRole))]
+        fn accessibility_role(&self) -> Option<Retained<NSString>> {
+            // SAFETY: a constant that AppKit exports on all systems.
+            Some(unsafe { NSAccessibilityGroupRole }.retain())
+        }
+
+        #[unsafe(method_id(accessibilityLabel))]
+        fn accessibility_label(&self) -> Option<Retained<NSString>> {
+            Some(self.accessible_label())
+        }
+
+        #[unsafe(method_id(accessibilityChildren))]
+        fn accessibility_children(&self) -> Option<Retained<NSArray>> {
+            Some(self.accessible_children())
+        }
     }
 );
 
@@ -123,6 +159,7 @@ impl GridView {
             stage: CALayer::new(),
             pages: CALayer::new(),
             dots: CALayer::new(),
+            panel: panel_layer(),
             selection: selection_layer(),
             no_results: no_results_layer(),
             state: RefCell::new(State {
@@ -132,6 +169,9 @@ impl GridView {
                 sections: Vec::new(),
                 slots: Slots::default(),
                 edit: Edit::default(),
+                open: None,
+                main_page: 0,
+                next_page: None,
                 query: String::new(),
                 searcher: Searcher::new(),
                 metrics: Metrics::new(frame.size, &settings),
@@ -140,6 +180,7 @@ impl GridView {
                 pager: Pager::new(),
                 pressed: None,
                 last_wheel_turn: None,
+                elements: Vec::new(),
             }),
         });
         // SAFETY: NSView's designated initializer with a matching type.
@@ -148,6 +189,7 @@ impl GridView {
         let root = CALayer::new();
         let ivars = this.ivars();
         root.addSublayer(&ivars.stage);
+        ivars.stage.addSublayer(&ivars.panel);
         ivars.stage.addSublayer(&ivars.pages);
         ivars.stage.addSublayer(&ivars.dots);
         ivars.stage.addSublayer(&ivars.no_results);
@@ -160,11 +202,12 @@ impl GridView {
 
     pub fn set_apps(&self, apps: Vec<App>) {
         self.stop_editing();
+        self.close_folder();
         let mtm = self.mtm();
         let keys = layout_keys(&apps);
         let items: Vec<_> = apps
             .into_iter()
-            .map(|app| IconLayer::new(app, mtm))
+            .map(|app| IconLayer::app(app, mtm))
             .collect();
         without_animation(|| {
             let mut state = self.ivars().state.borrow_mut();
@@ -175,11 +218,28 @@ impl GridView {
                 self.ivars().pages.addSublayer(item.layer());
             }
             state.items = items;
-            state.sections = state.layout.arrange(&keys).sections;
             state.keys = keys;
             state.pressed = None;
+            self.apply_layout(&mut state);
         });
         self.relayout();
+    }
+
+    /// Rebuilds the sections and folders from the saved layout.
+    fn apply_layout(&self, state: &mut State) {
+        for folder in state.items.drain(state.keys.len()..) {
+            folder.layer().removeFromSuperlayer();
+        }
+        // Indices may mean other items now.
+        state.elements.clear();
+        let arrangement = state.layout.arrange(&state.keys);
+        state.sections = arrangement.sections;
+        for folder in arrangement.folders {
+            let tile = IconLayer::folder(folder, self.mtm());
+            self.ivars().pages.addSublayer(tile.layer());
+            state.items.push(tile);
+            state.refresh_folder(state.items.len() - 1);
+        }
     }
 
     /// Plays a zoom around the centre. The icons end up at their normal size.
@@ -204,12 +264,13 @@ impl GridView {
     /// Forgets the user's arrangement and sorts the apps by name.
     pub fn reset_layout(&self) {
         self.stop_editing();
-        {
+        self.close_folder();
+        without_animation(|| {
             let mut state = self.ivars().state.borrow_mut();
             state.layout = Layout::default();
             state.layout.save();
-            state.sections = state.layout.arrange(&state.keys).sections;
-        }
+            self.apply_layout(&mut state);
+        });
         self.relayout();
     }
 
@@ -220,6 +281,8 @@ impl GridView {
             return;
         }
         self.stop_editing();
+        // Searching always covers all apps.
+        self.close_folder();
         {
             let mut state = self.ivars().state.borrow_mut();
             state.clear_pressed();
@@ -229,6 +292,7 @@ impl GridView {
             state.pager.go_to(0);
         }
         self.relayout();
+        self.announce_selection();
     }
 
     pub fn move_selection(&self, direction: Direction) {
@@ -246,6 +310,7 @@ impl GridView {
             state.metrics.page_of(next)
         };
         self.change_page(|pager| pager.go_to(page));
+        self.announce_selection();
     }
 
     pub fn change_page_by(&self, pages: isize) {
@@ -253,29 +318,38 @@ impl GridView {
     }
 
     pub fn open_selected(&self) {
-        let path = {
+        let selected = {
             let state = self.ivars().state.borrow();
-            state.selected.and_then(|index| state.path(index))
+            state.selected.and_then(|slot| state.slots.get(slot))
         };
-        if let Some(path) = path {
-            self.open(&path);
+        if let Some(index) = selected {
+            self.activate(index);
         }
     }
 
     pub fn set_icon(&self, path: &Path, icon: &Icon) {
         let state = self.ivars().state.borrow();
-        if let Some(item) = state.items.iter().find(|item| item.app.path == path) {
-            item.set_icon(icon);
+        let found = state
+            .items
+            .iter()
+            .position(|item| item.as_app().is_some_and(|app| app.path == path));
+        let Some(index) = found else { return };
+        state.items[index].set_icon(icon);
+        for folder in state.app_count()..state.items.len() {
+            let contains = |folder: &Folder| folder.apps.contains(&index);
+            if state.items[folder].as_folder().is_some_and(contains) {
+                state.refresh_folder(folder);
+            }
         }
     }
 
     fn relayout(&self) {
         without_animation(|| {
             let mut state = self.ivars().state.borrow_mut();
-            state.metrics = Metrics::new(self.bounds().size, &state.settings);
             self.ivars().stage.setFrame(self.bounds());
             self.arrange(&mut state);
         });
+        self.layout_changed();
     }
 
     /// Puts every icon where it belongs, using the current transaction.
@@ -283,12 +357,16 @@ impl GridView {
         let scale = self
             .window()
             .map_or(2.0, |window| window.backingScaleFactor());
+        state.update_metrics(self.bounds().size);
         state.fill_slots();
         let pages = match &state.edit.drag {
-            Some(drag) => drag.page_count().max(state.slots.pages()),
-            None => state.slots.pages(),
+            Some(drag) if state.open.is_none() => drag.page_count().max(state.slots.pages()),
+            _ => state.slots.pages(),
         };
         state.pager.resize(pages, state.metrics.size.width);
+        if let Some(page) = state.next_page.take() {
+            state.pager.go_to(page);
+        }
 
         let dragged = state.edit.drag.as_ref().map(|drag| drag.item);
         let mut hidden = vec![true; state.items.len()];
@@ -305,11 +383,20 @@ impl GridView {
             item.hide();
         }
         without_animation(|| {
+            self.show_panel(state);
             self.show_selection(state);
             self.show_no_results(state, scale);
             self.rebuild_dots(state);
         });
         self.show_position(state);
+    }
+
+    fn show_panel(&self, state: &State) {
+        let layer = &self.ivars().panel;
+        layer.setHidden(state.open.is_none());
+        if state.open.is_some() {
+            layer.setFrame(state.metrics.panel());
+        }
     }
 
     fn show_selection(&self, state: &State) {
@@ -376,9 +463,16 @@ impl GridView {
     }
 
     fn change_page(&self, change: impl FnOnce(&mut Pager)) {
-        let mut state = self.ivars().state.borrow_mut();
-        change(&mut state.pager);
-        animated(TURN_SECONDS, || self.show_position(&state));
+        let turned = {
+            let mut state = self.ivars().state.borrow_mut();
+            let before = state.pager.page();
+            change(&mut state.pager);
+            animated(TURN_SECONDS, || self.show_position(&state));
+            state.pager.page() != before
+        };
+        if turned {
+            self.layout_changed();
+        }
     }
 
     fn scroll(&self, event: &NSEvent) {
@@ -446,33 +540,48 @@ impl GridView {
         let pressed = state.clear_pressed();
         let released = state.slot_at(point);
         let dot = state.metrics.dot_at(point, state.pager.pages());
-        let editing = state.edit.active;
-        let path = released
-            .filter(|_| released == pressed && !editing)
-            .and_then(|slot| state.path(slot));
+        let clicked = released
+            .filter(|_| released == pressed)
+            .and_then(|slot| state.slots.get(slot))
+            // Folders can be opened while editing, to rearrange their apps.
+            .filter(|index| !state.edit.active || *index >= state.app_count());
+        let on_panel = state.open.is_some() && metrics::contains(state.metrics.panel(), point);
         // Everything below can call back into this view.
         drop(state);
 
-        if let Some(path) = path {
-            self.open(&path);
-        } else if pressed.is_some() || released.is_some() {
+        if let Some(index) = clicked {
+            self.activate(index);
+        } else if pressed.is_some() || released.is_some() || on_panel {
             // Not a click, or one that only starts or continues editing.
         } else if let Some(page) = dot {
             self.change_page(|pager| pager.go_to(page));
-        } else if !self.cancel_edit() {
+        } else if !self.close_folder() && !self.cancel_edit() {
             self.dismiss_overlay();
         }
     }
 
-    fn open(&self, path: &Path) {
-        self.dismiss_overlay();
-        launch::open(path);
+    /// Opens an app or a folder.
+    fn activate(&self, index: usize) {
+        let path = {
+            let state = self.ivars().state.borrow();
+            let app = state.items.get(index).and_then(IconLayer::as_app);
+            app.map(|app| app.path.clone())
+        };
+        match path {
+            Some(path) => {
+                self.dismiss_overlay();
+                launch::open(&path);
+            }
+            None => self.open_folder(index, false),
+        }
+    }
+
+    fn overlay(&self) -> Option<Retained<OverlayWindow>> {
+        self.window()?.downcast::<OverlayWindow>().ok()
     }
 
     fn dismiss_overlay(&self) {
-        if let Some(window) = self.window()
-            && let Ok(overlay) = window.downcast::<OverlayWindow>()
-        {
+        if let Some(overlay) = self.overlay() {
             overlay.dismiss();
         }
     }
@@ -489,10 +598,6 @@ impl State {
         self.items.get(self.slots.get(slot)?)
     }
 
-    fn path(&self, slot: usize) -> Option<PathBuf> {
-        self.item(slot).map(|item| item.app.path.clone())
-    }
-
     /// Ends a press and returns the slot that was pressed.
     fn clear_pressed(&mut self) -> Option<usize> {
         let pressed = self.pressed.take()?;
@@ -502,15 +607,33 @@ impl State {
         Some(pressed)
     }
 
+    fn update_metrics(&mut self, size: NSSize) {
+        let open = self.open.and_then(|index| self.items.get(index));
+        self.metrics = match open.and_then(IconLayer::as_folder) {
+            Some(folder) => Metrics::folder(size, &self.settings, folder.apps.len()),
+            None => Metrics::new(size, &self.settings),
+        };
+    }
+
+    /// Pages of the open folder or else of the main grid.
+    fn pages(&self) -> Vec<Vec<usize>> {
+        let capacity = self.metrics.per_page();
+        let open = self.open.and_then(|index| self.items.get(index));
+        match open.and_then(IconLayer::as_folder) {
+            Some(folder) => layout::to_pages(std::slice::from_ref(&folder.apps), capacity),
+            None => layout::to_pages(&self.sections, capacity),
+        }
+    }
+
     fn fill_slots(&mut self) {
         let capacity = self.metrics.per_page();
         let pages = if !self.query.is_empty() {
-            let names = self.items.iter().map(|item| &item.haystack);
+            let names = self.items.iter().map_while(IconLayer::haystack);
             layout::to_pages(&[self.searcher.search(&self.query, names)], capacity)
         } else if let Some(drag) = &self.edit.drag {
             drag.preview(capacity)
         } else {
-            layout::to_pages(&self.sections, capacity)
+            self.pages()
         };
         self.slots = Slots::new(&pages, self.metrics.columns(), capacity);
     }
@@ -528,6 +651,15 @@ fn layout_keys(apps: &[App]) -> Vec<String> {
             }
         })
         .collect()
+}
+
+fn panel_layer() -> Retained<CALayer> {
+    let layer = CALayer::new();
+    let color = NSColor::colorWithWhite_alpha(1.0, 0.12);
+    layer.setBackgroundColor(Some(&color.CGColor()));
+    layer.setCornerRadius(36.0);
+    layer.setHidden(true);
+    layer
 }
 
 fn selection_layer() -> Retained<CALayer> {
@@ -551,6 +683,10 @@ fn no_results_layer() -> Retained<CATextLayer> {
     }
     layer.setHidden(true);
     layer
+}
+
+fn reduce_motion() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
 fn without_animation(change: impl FnOnce()) {
