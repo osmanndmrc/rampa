@@ -57,5 +57,5 @@
 - [x] VoiceOver erişilebilirliği
 - [x] Uygulama ikonu, README
 - [x] CI ve yayın iş akışları, universal binary, DMG
-- [ ] GitHub'da depo açma ve ilk Release (kullanıcı onayı bekliyor)
+- [x] GitHub'da depo açma ve ilk Release (v0.1.0)
 - [ ] Developer ID ile imzalama ve notarize (Apple Developer hesabı gerekiyor)
