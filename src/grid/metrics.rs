@@ -15,6 +15,8 @@ const TOP_MARGIN: f64 = 0.10;
 const BOTTOM_MARGIN: f64 = 0.10;
 const SIDE_MARGIN: f64 = 0.08;
 const PANEL_PADDING: f64 = 28.0;
+/// Kept free above an open folder's apps for its name and the search field.
+const FOLDER_TOP: f64 = 162.0;
 const DOT_SIZE: f64 = 8.0;
 const DOT_SPACING: f64 = 22.0;
 
@@ -50,14 +52,10 @@ impl Metrics {
             NSSize::new(cell.width * columns as f64, cell.height * rows as f64),
         );
         let names = settings.show_names;
-        let label = if names { LABEL_HEIGHT + LABEL_GAP } else { 0.0 };
-        let largest = (cell.width * 0.8)
-            .min(cell.height - label - 8.0)
-            .clamp(0.0, MAX_ICON);
         Self {
             size,
             area,
-            icon: (largest * f64::from(settings.icon_size) / 100.0).floor(),
+            icon: icon_size(cell, settings),
             cell,
             columns,
             rows,
@@ -72,18 +70,25 @@ impl Metrics {
         let wanted = (apps as f64 * 1.6).sqrt().ceil() as usize;
         let columns = wanted.max(apps.clamp(1, 3)).min(main.columns);
         let rows = apps.div_ceil(columns).clamp(1, main.rows);
-        let area = NSSize::new(
-            main.cell.width * columns as f64,
-            main.cell.height * rows as f64,
+        // Many rows have to move together a little to leave room for the name.
+        let bottom = size.height * BOTTOM_MARGIN;
+        let room = (size.height - FOLDER_TOP - bottom).max(0.0);
+        let cell = NSSize::new(
+            main.cell.width,
+            main.cell.height.min(room / rows as f64).floor(),
         );
+        let area = NSSize::new(cell.width * columns as f64, cell.height * rows as f64);
+        let centred = (size.height - area.height) / 2.0;
         Self {
             area: NSRect::new(
                 NSPoint::new(
                     ((size.width - area.width) / 2.0).round(),
-                    ((size.height - area.height) / 2.0).round(),
+                    centred.min(size.height - FOLDER_TOP - area.height).round(),
                 ),
                 area,
             ),
+            cell,
+            icon: icon_size(cell, settings),
             columns,
             rows,
             ..main
@@ -222,6 +227,18 @@ impl Metrics {
     }
 }
 
+fn icon_size(cell: NSSize, settings: &Settings) -> f64 {
+    let label = if settings.show_names {
+        LABEL_HEIGHT + LABEL_GAP
+    } else {
+        0.0
+    };
+    let largest = (cell.width * 0.8)
+        .min(cell.height - label - 8.0)
+        .clamp(0.0, MAX_ICON);
+    (largest * f64::from(settings.icon_size) / 100.0).floor()
+}
+
 pub fn centre(rect: NSRect) -> NSPoint {
     NSPoint::new(
         rect.origin.x + rect.size.width / 2.0,
@@ -353,8 +370,10 @@ mod tests {
             assert!(m.per_page() >= apps.min(35), "{apps}");
             assert!((centre(m.panel()).x - 720.0).abs() <= 1.0, "{apps}");
             assert!(m.panel().origin.y >= 0.0, "{apps}");
+            let top = m.panel().origin.y + m.panel().size.height;
+            assert!(top <= 900.0 - FOLDER_TOP + PANEL_PADDING, "{apps}");
             assert!(contains(m.panel(), centre(m.cell(0))), "{apps}");
-            assert_eq!(m.cell(0).size, metrics().cell(0).size);
+            assert_eq!(m.cell(0).size.width, metrics().cell(0).size.width);
         }
     }
 

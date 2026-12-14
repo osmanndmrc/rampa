@@ -10,6 +10,7 @@ mod launch;
 mod layout;
 mod login_item;
 mod menu;
+mod migrate;
 mod search;
 mod settings;
 mod settings_window;

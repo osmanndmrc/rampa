@@ -263,11 +263,16 @@ impl GridView {
 
     /// Forgets the user's arrangement and sorts the apps by name.
     pub fn reset_layout(&self) {
+        self.set_layout(Layout::default());
+    }
+
+    /// Replaces the user's arrangement.
+    pub fn set_layout(&self, layout: Layout) {
         self.stop_editing();
         self.close_folder();
         without_animation(|| {
             let mut state = self.ivars().state.borrow_mut();
-            state.layout = Layout::default();
+            state.layout = layout;
             state.layout.save();
             self.apply_layout(&mut state);
         });
