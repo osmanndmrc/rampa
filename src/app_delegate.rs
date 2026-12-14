@@ -14,8 +14,8 @@ use objc2_app_kit::{
 use objc2_foundation::NSNotification;
 use objc2_quartz_core::CATransaction;
 
-use crate::catalog;
-use crate::gesture::{Pinch, PinchMonitor};
+use crate::catalog::{Catalog, Update};
+use crate::gesture::{self, Pinch, PinchMonitor};
 use crate::hotkey::Registration;
 use crate::login_item;
 use crate::settings::Settings;
@@ -27,6 +27,7 @@ pub struct Ivars {
     settings_window: OnceCell<Retained<SettingsWindow>>,
     hotkey: OnceCell<Registration>,
     pinch: OnceCell<PinchMonitor>,
+    catalog: OnceCell<Catalog>,
     settings: Cell<Settings>,
 }
 
@@ -61,12 +62,13 @@ define_class!(
         fn did_finish_launching(&self, _notification: &NSNotification) {
             // Started in the background, Rampa only waits for its shortcut.
             if !login_item::launched_at_login() {
-                self.window().present();
+                self.present();
             }
             self.load_catalog();
             self.hotkey().set(Some(self.ivars().settings.get().hotkey));
             self.watch_pinches();
             self.restart_pinches_after_sleep();
+            self.watch_trackpads();
             log::info!("launched");
         }
 
@@ -78,7 +80,7 @@ define_class!(
         // Opening the app again while it runs brings the overlay back.
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn should_handle_reopen(&self, _app: &NSApplication, _has_visible: bool) -> bool {
-            self.window().present();
+            self.present();
             false
         }
     }
@@ -91,6 +93,7 @@ impl AppDelegate {
             settings_window: OnceCell::new(),
             hotkey: OnceCell::new(),
             pinch: OnceCell::new(),
+            catalog: OnceCell::new(),
             settings: Cell::new(Settings::load()),
         });
         // SAFETY: NSObject's `init` has this signature.
@@ -104,16 +107,35 @@ impl AppDelegate {
         };
         // Lets background threads carry the view without being able to use it.
         let grid = Arc::new(MainThreadBound::new(grid.clone(), mtm));
-        let icon_grid = Arc::clone(&grid);
-        catalog::load(
-            move |apps| {
-                on_main(move |mtm| grid.get(mtm).set_apps(apps));
-            },
-            move |path, icon| {
-                let grid = Arc::clone(&icon_grid);
-                on_main(move |mtm| grid.get(mtm).set_icon(&path, &icon));
-            },
-        );
+        self.ivars().catalog.get_or_init(|| {
+            Catalog::start(move |update| {
+                let grid = Arc::clone(&grid);
+                on_main(move |mtm| {
+                    let grid = grid.get(mtm);
+                    match update {
+                        Update::Apps(apps, icons) => {
+                            // One transaction, so that the grid is never on
+                            // screen without the icons it had before.
+                            CATransaction::begin();
+                            CATransaction::setDisableActions(true);
+                            grid.set_apps(apps);
+                            for (path, icon) in &icons {
+                                grid.set_icon(path, icon);
+                            }
+                            CATransaction::commit();
+                        }
+                        Update::Icon(path, icon) => grid.set_icon(&path, &icon),
+                    }
+                });
+            })
+        });
+    }
+
+    fn present(&self) {
+        self.window().present();
+        if let Some(catalog) = self.ivars().catalog.get() {
+            catalog.presented();
+        }
     }
 
     fn settings_window(&self) -> &SettingsWindow {
@@ -189,6 +211,19 @@ impl AppDelegate {
         }
     }
 
+    /// Listens to trackpads that are connected later on.
+    fn watch_trackpads(&self) {
+        let this = Weak::from(self);
+        gesture::watch_devices(move || {
+            if let Some(this) = this.load()
+                && this.ivars().settings.get().pinch
+                && let Some(monitor) = this.ivars().pinch.get()
+            {
+                monitor.refresh();
+            }
+        });
+    }
+
     /// Trackpads can stop reporting touches when the Mac sleeps.
     fn restart_pinches_after_sleep(&self) {
         let center = NSWorkspace::sharedWorkspace().notificationCenter();
@@ -212,7 +247,7 @@ impl AppDelegate {
         log::info!("pinch: {pinch:?}");
         let window = self.window();
         match pinch {
-            Pinch::In if !window.is_presented() => window.present(),
+            Pinch::In if !window.is_presented() => self.present(),
             Pinch::In => {}
             Pinch::Out => window.dismiss(),
         }
@@ -223,7 +258,7 @@ impl AppDelegate {
         if window.is_presented() {
             window.dismiss();
         } else {
-            window.present();
+            self.present();
             // Hands the first frame to the window server before measuring.
             CATransaction::flush();
             log::info!("shown {:?} after the shortcut", pressed.elapsed());

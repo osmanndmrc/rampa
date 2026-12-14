@@ -16,6 +16,7 @@ use objc2_core_graphics::CGImage;
 use objc2_foundation::{NSData, NSDictionary, NSPoint, NSRect, NSSize, NSString};
 
 use super::App;
+use super::look::Look;
 
 /// Enough for 128 pt icons on Retina displays.
 const ICON_PIXELS: u32 = 256;
@@ -26,27 +27,35 @@ pub type Icon = Retained<CGImage>;
 pub struct IconCache {
     /// `None` when the folder is unavailable; icons are then rendered each time.
     dir: Option<PathBuf>,
+    /// How the system draws icons at the moment.
+    look: Look,
 }
 
 impl IconCache {
-    pub fn open() -> Self {
-        let Some(home) = std::env::home_dir() else {
-            log::warn!("no home directory, icons will not be cached");
-            return Self { dir: None };
-        };
-        let dir = home.join("Library/Caches/Rampa/icons");
-        match fs::create_dir_all(&dir) {
-            Ok(()) => Self { dir: Some(dir) },
-            Err(err) => {
-                log::warn!("cannot create {}: {err}", dir.display());
-                Self { dir: None }
-            }
-        }
+    pub fn open(dir: Option<PathBuf>, look: Look) -> Self {
+        let dir = dir.filter(|dir| {
+            fs::create_dir_all(dir)
+                .inspect_err(|err| log::warn!("cannot create {}: {err}", dir.display()))
+                .is_ok()
+        });
+        Self { dir, look }
     }
 
-    pub fn load(&self, app: &App) -> anyhow::Result<Icon> {
-        let file = self.dir.as_ref().map(|dir| dir.join(file_name(app)));
-        if let Some(icon) = file.as_deref().and_then(read_png) {
+    pub fn look(&self) -> Look {
+        self.look
+    }
+
+    pub fn set_look(&mut self, look: Look) {
+        self.look = look;
+    }
+
+    /// `redraw` replaces an icon that may be cached with the wrong look.
+    pub fn load(&self, app: &App, redraw: bool) -> anyhow::Result<Icon> {
+        let file = self
+            .dir
+            .as_ref()
+            .map(|dir| dir.join(file_name(app, self.look)));
+        if !redraw && let Some(icon) = file.as_deref().and_then(read_png) {
             return Ok(icon);
         }
         let bitmap = render(app)?;
@@ -58,10 +67,13 @@ impl IconCache {
         bitmap.CGImage().context("bitmap has no image")
     }
 
-    /// Deletes icons of removed or updated apps.
+    /// Deletes icons of removed or updated apps and those with another look.
     pub fn prune(&self, apps: &[App]) {
         let Some(dir) = &self.dir else { return };
-        let keep: HashSet<OsString> = apps.iter().map(|app| file_name(app).into()).collect();
+        let keep: HashSet<OsString> = apps
+            .iter()
+            .map(|app| file_name(app, self.look).into())
+            .collect();
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
@@ -75,10 +87,18 @@ impl IconCache {
     }
 }
 
-fn file_name(app: &App) -> String {
+pub fn default_dir() -> Option<PathBuf> {
+    let home = std::env::home_dir();
+    if home.is_none() {
+        log::warn!("no home directory, icons will not be cached");
+    }
+    Some(home?.join("Library/Caches/Rampa/icons"))
+}
+
+fn file_name(app: &App, look: Look) -> String {
     // Bundle identifiers come from third parties; never let one escape the folder.
     let id = app.bundle_id.replace(['/', '\0'], "_");
-    format!("{id}-{}.png", app.modified)
+    format!("{id}-{}-{look}.png", app.modified)
 }
 
 fn read_png(file: &Path) -> Option<Icon> {
@@ -142,14 +162,54 @@ fn render(app: &App) -> anyhow::Result<Retained<NSBitmapImageRep>> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn cache_files_stay_inside_the_folder() {
-        let app = App {
-            bundle_id: "../../evil".into(),
+    fn app(bundle_id: &str, modified: u64) -> App {
+        App {
+            bundle_id: bundle_id.into(),
             name: String::new(),
             path: PathBuf::new(),
-            modified: 7,
-        };
-        assert_eq!(file_name(&app), ".._.._evil-7.png");
+            modified,
+        }
+    }
+
+    #[test]
+    fn cache_files_stay_inside_the_folder() {
+        let name = file_name(&app("../../evil", 7), Look::of(&["light"]));
+        assert!(name.starts_with(".._.._evil-7-"), "{name}");
+        assert_eq!(Path::new(&name).components().count(), 1);
+    }
+
+    #[test]
+    fn cache_files_depend_on_version_and_look() {
+        let (light, dark) = (Look::of(&["light"]), Look::of(&["dark"]));
+        let name = file_name(&app("a", 1), light);
+        assert_eq!(name, file_name(&app("a", 1), light));
+        assert_ne!(name, file_name(&app("a", 2), light));
+        assert_ne!(name, file_name(&app("a", 1), dark));
+    }
+
+    #[test]
+    fn pruning_keeps_only_what_is_in_use() {
+        let dir = std::env::temp_dir().join(format!("rampa-prune-{}", std::process::id()));
+        let (light, dark) = (Look::of(&["light"]), Look::of(&["dark"]));
+        let cache = IconCache::open(Some(dir.clone()), dark);
+        let kept = file_name(&app("kept", 2), dark);
+        for name in [
+            kept.clone(),
+            file_name(&app("kept", 2), light),
+            file_name(&app("kept", 1), dark),
+            file_name(&app("removed", 1), dark),
+            format!("{kept}.partial"),
+            // Written by earlier versions of Rampa.
+            "kept-2.png".into(),
+        ] {
+            fs::write(dir.join(name), "").unwrap();
+        }
+        cache.prune(&[app("kept", 2)]);
+        let left: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(left, [OsString::from(kept)]);
     }
 }

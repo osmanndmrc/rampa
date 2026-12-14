@@ -38,7 +38,7 @@
 ## Faz 5b — Trackpad hareketi
 - [x] Üç, dört ya da beş parmakla kıstırınca açma, parmakları açınca kapama (ayarlardan kapatılabilir)
 - [x] Uyku sonrası trackpad'i yeniden dinleme
-- [ ] Sonradan bağlanan harici trackpad'i beklemeden tanıma
+- [x] Sonradan bağlanan harici trackpad'i beklemeden tanıma
 
 ## Faz 6 — Düzen ve klasörler
 - [x] `layout.json`: sayfalar, atomik yazma, bozuk dosyada varsayılana dönme
@@ -47,8 +47,8 @@
 - [x] Ayarlardan düzeni alfabetik sıfırlama
 
 ## Faz 7 — Canlı güncelleme
-- [ ] `notify` ile klasör izleme; eklenen ve silinen uygulamaları düzene yansıtma
-- [ ] Sistem ikon görünümü (açık/koyu/renkli) değişince önbelleği yenileme
+- [x] `notify` ile klasör izleme; eklenen ve silinen uygulamaları düzene yansıtma
+- [x] Sistem ikon görünümü (açık/koyu/renkli) değişince önbelleği yenileme
 
 ## Faz 8 — Eski Launchpad'den geçiş
 - [ ] SQLite veritabanını salt okunur açıp sayfa ve klasörleri içe aktarma

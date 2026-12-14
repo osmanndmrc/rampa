@@ -4,6 +4,7 @@
 //! reports raw touches without asking for a permission. It is loaded at run
 //! time, so if Apple removes it only this gesture stops working.
 
+mod devices;
 mod pinch;
 
 use std::cell::RefCell;
@@ -14,6 +15,7 @@ use std::{mem, slice};
 use anyhow::{Context, ensure};
 use objc2_core_foundation::{CFArray, CFBundle, CFRetained, CFString, CFURL, CFURLPathStyle};
 
+pub use devices::watch as watch_devices;
 pub use pinch::Pinch;
 use pinch::{Finger, Recognizer};
 
@@ -68,6 +70,8 @@ pub struct PinchMonitor {
     api: Option<Api>,
     /// Devices being watched.
     running: RefCell<Option<CFRetained<CFArray>>>,
+    /// What was connected at the last start.
+    connected: RefCell<Vec<u64>>,
 }
 
 impl PinchMonitor {
@@ -86,6 +90,7 @@ impl PinchMonitor {
         Self {
             api,
             running: RefCell::new(None),
+            connected: RefCell::default(),
         }
     }
 
@@ -93,6 +98,7 @@ impl PinchMonitor {
     pub fn start(&self) {
         self.stop();
         let Some(api) = &self.api else { return };
+        self.connected.replace(devices::connected());
         // SAFETY: takes no arguments and returns an owned array or null.
         let Some(list) = (unsafe { (api.create_list)() }) else {
             log::warn!("no trackpad found");
@@ -120,6 +126,14 @@ impl PinchMonitor {
         }
         log::info!("watching {started} trackpads for pinches");
         self.running.replace(Some(list));
+    }
+
+    /// Starts over only if other trackpads are connected than at the last
+    /// start, because that interrupts a gesture.
+    pub fn refresh(&self) {
+        if devices::connected() != *self.connected.borrow() {
+            self.start();
+        }
     }
 
     pub fn stop(&self) {
