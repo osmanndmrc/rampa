@@ -55,5 +55,5 @@
 
 ## Faz 9 — Yayın
 - [x] VoiceOver erişilebilirliği
-- [ ] Uygulama ikonu, README
+- [x] Uygulama ikonu, README
 - [ ] CI, universal binary, DMG, GitHub Release
