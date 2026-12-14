@@ -1,8 +1,11 @@
-//! Recognizes a four or five finger pinch from raw finger positions.
+//! Recognizes a pinch with three to five fingers from raw finger positions.
 
 use std::ops::RangeInclusive;
 
-const FINGERS: RangeInclusive<usize> = 4..=5;
+const FINGERS: RangeInclusive<usize> = 3..=5;
+/// With three fingers, each must move this far. Otherwise zooming with two
+/// fingers while the thumb rests on the trackpad would count as a pinch.
+const MIN_TRAVEL: f64 = 0.03;
 /// Finger spread, relative to the start, at which a gesture is recognized.
 const PINCHED: f64 = 0.75;
 const SPREAD: f64 = 1.3;
@@ -34,7 +37,8 @@ pub struct Recognizer {
 
 #[derive(Debug)]
 struct Start {
-    ids: Vec<i32>,
+    /// Sorted by identifier.
+    fingers: Vec<Finger>,
     spread: f64,
     time: f64,
 }
@@ -51,16 +55,18 @@ impl Recognizer {
             return None;
         }
 
-        let mut ids: Vec<_> = fingers.iter().map(|finger| finger.id).collect();
-        ids.sort_unstable();
-        let spread = spread(fingers);
-        let Some(start) = self
-            .start
-            .as_ref()
-            .filter(|start| start.ids == ids && time - start.time <= MAX_SECONDS)
-        else {
+        let mut fingers = fingers.to_vec();
+        fingers.sort_unstable_by_key(|finger| finger.id);
+        let spread = spread(&fingers);
+        let Some(start) = self.start.as_ref().filter(|start| {
+            same_fingers(&start.fingers, &fingers) && time - start.time <= MAX_SECONDS
+        }) else {
             // A finger landed or lifted: distances are not comparable anymore.
-            self.start = Some(Start { ids, spread, time });
+            self.start = Some(Start {
+                fingers,
+                spread,
+                time,
+            });
             return None;
         };
 
@@ -71,9 +77,24 @@ impl Recognizer {
         } else {
             return None;
         };
+        if fingers.len() == 3 && !all_moved(&start.fingers, &fingers) {
+            return None;
+        }
         self.fired = true;
         Some(pinch)
     }
+}
+
+fn same_fingers(a: &[Finger], b: &[Finger]) -> bool {
+    a.iter()
+        .map(|finger| finger.id)
+        .eq(b.iter().map(|finger| finger.id))
+}
+
+fn all_moved(from: &[Finger], to: &[Finger]) -> bool {
+    from.iter()
+        .zip(to)
+        .all(|(a, b)| ((b.x - a.x) * ASPECT).hypot(b.y - a.y) >= MIN_TRAVEL)
 }
 
 /// Mean distance of the fingers from their centre.
@@ -116,7 +137,7 @@ mod tests {
 
     #[test]
     fn recognizes_both_directions_once() {
-        for count in [4, 5] {
+        for count in [3, 4, 5] {
             let closing = scaling(count, [0.3, 0.25, 0.2, 0.1]);
             assert_eq!(run(&mut Recognizer::default(), &closing), [Pinch::In]);
             let opening = scaling(count, [0.1, 0.12, 0.2, 0.3]);
@@ -125,19 +146,33 @@ mod tests {
     }
 
     #[test]
-    fn ignores_pinches_with_fewer_fingers() {
-        for count in [2, 3] {
-            let hands = scaling(count, [0.3, 0.25, 0.2, 0.1]);
+    fn ignores_two_finger_zoom() {
+        let hands = scaling(2, [0.3, 0.25, 0.2, 0.1]);
+        assert!(run(&mut Recognizer::default(), &hands).is_empty());
+    }
+
+    #[test]
+    fn ignores_two_finger_zoom_with_a_resting_thumb() {
+        let thumb = Finger {
+            id: 9,
+            x: 0.5,
+            y: 0.1,
+        };
+        for sizes in [[0.3, 0.2, 0.1, 0.02], [0.02, 0.1, 0.2, 0.3]] {
+            let mut hands = scaling(2, sizes);
+            hands.iter_mut().for_each(|hand| hand.push(thumb));
             assert!(run(&mut Recognizer::default(), &hands).is_empty());
         }
     }
 
     #[test]
-    fn ignores_four_finger_swipes() {
-        let hands: Vec<_> = (0..20)
-            .map(|step| hand(4, 0.2, f64::from(step) * 0.02))
-            .collect();
-        assert!(run(&mut Recognizer::default(), &hands).is_empty());
+    fn ignores_swipes() {
+        for count in [3, 4] {
+            let hands: Vec<_> = (0..20)
+                .map(|step| hand(count, 0.2, f64::from(step) * 0.02))
+                .collect();
+            assert!(run(&mut Recognizer::default(), &hands).is_empty());
+        }
     }
 
     #[test]

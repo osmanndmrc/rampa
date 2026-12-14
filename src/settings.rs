@@ -23,7 +23,7 @@ pub struct Settings {
     pub rows: usize,
     pub icon_size: u8,
     pub show_names: bool,
-    /// Open with a four finger pinch and close with the opposite gesture.
+    /// Open with a pinch of three or more fingers and close with the opposite gesture.
     pub pinch: bool,
     #[serde(deserialize_with = "hotkey_or_default")]
     pub hotkey: HotKey,

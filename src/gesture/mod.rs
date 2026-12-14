@@ -1,4 +1,4 @@
-//! Four finger pinch, read from the trackpad in any app.
+//! Pinch with three or more fingers, read from the trackpad in any app.
 //!
 //! macOS has no public API for this. The private MultitouchSupport framework
 //! reports raw touches without asking for a permission. It is loaded at run
