@@ -7,12 +7,15 @@ use std::time::Instant;
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{NSObject, NSObjectProtocol};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSApplication, NSApplicationDelegate};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSApplication, NSApplicationDelegate, NSWorkspace, NSWorkspaceDidWakeNotification,
+};
 use objc2_foundation::NSNotification;
 use objc2_quartz_core::CATransaction;
 
 use crate::catalog;
+use crate::gesture::{Pinch, PinchMonitor};
 use crate::hotkey::Registration;
 use crate::login_item;
 use crate::settings::Settings;
@@ -23,6 +26,7 @@ pub struct Ivars {
     window: OnceCell<Retained<OverlayWindow>>,
     settings_window: OnceCell<Retained<SettingsWindow>>,
     hotkey: OnceCell<Registration>,
+    pinch: OnceCell<PinchMonitor>,
     settings: Cell<Settings>,
 }
 
@@ -36,6 +40,11 @@ define_class!(
     pub struct AppDelegate;
 
     impl AppDelegate {
+        #[unsafe(method(didWake:))]
+        fn did_wake(&self, _notification: &NSNotification) {
+            self.watch_pinches();
+        }
+
         // Sent by the menu and by the button on the overlay.
         #[unsafe(method(showSettings:))]
         fn show_settings(&self, _sender: Option<&NSObject>) {
@@ -56,6 +65,8 @@ define_class!(
             }
             self.load_catalog();
             self.hotkey().set(Some(self.ivars().settings.get().hotkey));
+            self.watch_pinches();
+            self.restart_pinches_after_sleep();
             log::info!("launched");
         }
 
@@ -79,6 +90,7 @@ impl AppDelegate {
             window: OnceCell::new(),
             settings_window: OnceCell::new(),
             hotkey: OnceCell::new(),
+            pinch: OnceCell::new(),
             settings: Cell::new(Settings::load()),
         });
         // SAFETY: NSObject's `init` has this signature.
@@ -119,7 +131,10 @@ impl AppDelegate {
     fn settings_event(&self, event: Event) {
         match event {
             Event::Changed(settings) => {
-                self.ivars().settings.set(settings);
+                let old = self.ivars().settings.replace(settings);
+                if old.pinch != settings.pinch {
+                    self.watch_pinches();
+                }
                 if let Some(grid) = self.window().grid() {
                     grid.set_settings(settings);
                 }
@@ -148,6 +163,54 @@ impl AppDelegate {
                 }
             })
         })
+    }
+
+    fn watch_pinches(&self) {
+        let monitor = self.ivars().pinch.get_or_init(|| {
+            let this = Arc::new(MainThreadBound::new(Weak::from(self), self.mtm()));
+            PinchMonitor::new(move |pinch| {
+                let this = Arc::clone(&this);
+                on_main(move |mtm| {
+                    if let Some(this) = this.get(mtm).load() {
+                        this.pinched(pinch);
+                    }
+                });
+            })
+        });
+        if self.ivars().settings.get().pinch {
+            monitor.start();
+        } else {
+            monitor.stop();
+        }
+    }
+
+    /// Trackpads can stop reporting touches when the Mac sleeps.
+    fn restart_pinches_after_sleep(&self) {
+        let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        // SAFETY: `didWake:` takes one notification, and the delegate lives
+        // as long as the process.
+        unsafe {
+            center.addObserver_selector_name_object(
+                self,
+                sel!(didWake:),
+                Some(NSWorkspaceDidWakeNotification),
+                None,
+            );
+        }
+    }
+
+    fn pinched(&self, pinch: Pinch) {
+        // The setting may have changed while this was on its way.
+        if !self.ivars().settings.get().pinch {
+            return;
+        }
+        log::info!("pinch: {pinch:?}");
+        let window = self.window();
+        match pinch {
+            Pinch::In if !window.is_presented() => window.present(),
+            Pinch::In => {}
+            Pinch::Out => window.dismiss(),
+        }
     }
 
     fn toggle(&self, pressed: Instant) {

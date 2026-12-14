@@ -23,6 +23,8 @@ pub struct Settings {
     pub rows: usize,
     pub icon_size: u8,
     pub show_names: bool,
+    /// Open with a four finger pinch and close with the opposite gesture.
+    pub pinch: bool,
     #[serde(deserialize_with = "hotkey_or_default")]
     pub hotkey: HotKey,
 }
@@ -34,6 +36,7 @@ impl Default for Settings {
             rows: 5,
             icon_size: 80,
             show_names: true,
+            pinch: true,
             hotkey: hotkey::default_hotkey(),
         }
     }

@@ -35,6 +35,11 @@
 - [x] Kısayoldan görünür pencereye süreyi ölçme (< 150 ms)
 - [x] Açılış/kapanış animasyonu ("Hareketi Azalt" ayarına uyarak)
 
+## Faz 5b — Trackpad hareketi
+- [x] Dört/beş parmakla kıstırınca açma, parmakları açınca kapama (ayarlardan kapatılabilir)
+- [x] Uyku sonrası trackpad'i yeniden dinleme
+- [ ] Sonradan bağlanan harici trackpad'i beklemeden tanıma
+
 ## Faz 6 — Düzen ve klasörler
 - [ ] `layout.json`: sayfalar, klasörler, atomik yazma, bozuk dosyada varsayılana dönme
 - [ ] Basılı tutunca düzenleme modu, sürükle-bırak, sayfalar arası taşıma

@@ -12,16 +12,17 @@ use objc2_app_kit::{
     NSBackingStoreType, NSBeep, NSButton, NSControlStateValue, NSControlStateValueOff,
     NSControlStateValueOn, NSEvent, NSEventMask, NSGridView, NSLayoutAttribute,
     NSPopUpMenuWindowLevel, NSSlider, NSStackView, NSTextField, NSUserInterfaceLayoutOrientation,
-    NSView, NSWindow, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask,
+    NSView, NSWindow, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
-    NSArray, NSEdgeInsets, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string,
+    NSArray, NSEdgeInsets, NSNotification, NSPoint, NSRect, NSSize, NSString, NSURL, ns_string,
 };
 
 use crate::i18n::Text;
 use crate::settings::{COLUMNS, ICON_SIZE, ROWS, Settings};
 use crate::{hotkey, login_item};
 
+const TRACKPAD_SETTINGS: &str = "x-apple.systempreferences:com.apple.Trackpad-Settings.extension";
 const ESCAPE_KEY_CODE: u16 = 53;
 const SHORTCUT_WIDTH: f64 = 150.0;
 const SLIDER_WIDTH: f64 = 220.0;
@@ -37,6 +38,7 @@ pub struct Ivars {
     show_names: Retained<NSButton>,
     shortcut: Retained<NSButton>,
     open_at_login: Retained<NSButton>,
+    pinch: Retained<NSButton>,
     current: Cell<Settings>,
     /// Present while the next key press becomes the shortcut.
     recorder: RefCell<Option<Retained<AnyObject>>>,
@@ -85,6 +87,14 @@ define_class!(
             }
         }
 
+        // The system's own pinch gesture has to be turned off there.
+        #[unsafe(method(openTrackpadSettings:))]
+        fn open_trackpad_settings(&self, _sender: &NSObject) {
+            if let Some(url) = NSURL::URLWithString(&NSString::from_str(TRACKPAD_SETTINGS)) {
+                NSWorkspace::sharedWorkspace().openURL(&url);
+            }
+        }
+
         #[unsafe(method(openAtLogin:))]
         fn open_at_login(&self, _sender: &NSObject) {
             let wanted = self.ivars().open_at_login.state() == NSControlStateValueOn;
@@ -130,6 +140,18 @@ impl SettingsWindow {
         let open_at_login = unsafe {
             NSButton::checkboxWithTitle_target_action(&Text::OpenAtLogin.get(), None, None, mtm)
         };
+        // SAFETY: as above.
+        let (pinch, trackpad) = unsafe {
+            (
+                NSButton::checkboxWithTitle_target_action(&Text::Pinch.get(), None, None, mtm),
+                NSButton::buttonWithTitle_target_action(
+                    &Text::TrackpadSettings.get(),
+                    None,
+                    None,
+                    mtm,
+                ),
+            )
+        };
         open_at_login.setEnabled(login_item::is_available());
         // SAFETY: as above.
         let (shortcut, reset) = unsafe {
@@ -162,6 +184,8 @@ impl SettingsWindow {
                 &**grid,
                 as_view(&show_names),
                 as_view(&open_at_login),
+                as_view(&pinch),
+                as_view(&trackpad),
                 as_view(&reset),
             ]),
             mtm,
@@ -186,6 +210,7 @@ impl SettingsWindow {
             show_names,
             shortcut,
             open_at_login,
+            pinch,
             current: Cell::new(settings),
             recorder: RefCell::new(None),
             on_event: Box::new(on_event),
@@ -199,6 +224,7 @@ impl SettingsWindow {
             &**ivars.rows.control,
             &**ivars.icon_size.control,
             &**ivars.show_names,
+            &**ivars.pinch,
         ] {
             // SAFETY: `changed:` takes one object. Controls do not retain their
             // target, and both live as long as this object does.
@@ -209,6 +235,7 @@ impl SettingsWindow {
         }
         for (button, action) in [
             (&reset, sel!(reset:)),
+            (&trackpad, sel!(openTrackpadSettings:)),
             (&ivars.shortcut, sel!(record:)),
             (&ivars.open_at_login, sel!(openAtLogin:)),
         ] {
@@ -305,6 +332,7 @@ impl SettingsWindow {
             rows: ivars.rows.get(),
             icon_size: u8::try_from(ivars.icon_size.get()).unwrap_or(*ICON_SIZE.end()),
             show_names: ivars.show_names.state() == NSControlStateValueOn,
+            pinch: ivars.pinch.state() == NSControlStateValueOn,
             hotkey: ivars.current.get().hotkey,
         }
     }
@@ -317,6 +345,7 @@ impl SettingsWindow {
         ivars
             .show_names
             .setState(checkbox_state(settings.show_names));
+        ivars.pinch.setState(checkbox_state(settings.pinch));
         // While recording, the button shows the prompt instead.
         if ivars.recorder.borrow().is_none() {
             let shortcut = hotkey::describe(settings.hotkey);

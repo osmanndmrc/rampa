@@ -2,6 +2,7 @@
 
 mod app_delegate;
 mod catalog;
+mod gesture;
 mod grid;
 mod hotkey;
 mod i18n;
