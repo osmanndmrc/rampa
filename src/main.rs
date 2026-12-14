@@ -1,6 +1,9 @@
 //! Rampa: a native replacement for the classic macOS Launchpad.
 
 mod app_delegate;
+mod catalog;
+mod grid;
+mod launch;
 mod window;
 
 use anyhow::Context;

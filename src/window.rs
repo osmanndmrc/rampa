@@ -1,14 +1,18 @@
 //! The full-screen, borderless, blurred overlay window.
 
+use std::cell::OnceCell;
+
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSEvent,
-    NSPopUpMenuWindowLevel, NSScreen, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
-    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowCollectionBehavior,
-    NSWindowStyleMask,
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSApplication,
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSEvent, NSPopUpMenuWindowLevel,
+    NSScreen, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
+    NSVisualEffectView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+use crate::grid::GridView;
 
 const ESCAPE_KEY_CODE: u16 = 53;
 
@@ -18,6 +22,7 @@ define_class!(
     #[unsafe(super(NSWindow))]
     #[thread_kind = MainThreadOnly]
     #[name = "RampaOverlayWindow"]
+    #[ivars = OnceCell<Retained<GridView>>]
     pub struct OverlayWindow;
 
     impl OverlayWindow {
@@ -34,12 +39,6 @@ define_class!(
                 self.dismiss();
             }
         }
-
-        // Clicks nothing else handled landed on the empty background.
-        #[unsafe(method(mouseDown:))]
-        fn mouse_down(&self, _event: &NSEvent) {
-            self.dismiss();
-        }
     }
 );
 
@@ -49,7 +48,7 @@ impl OverlayWindow {
         // SAFETY: this is NSWindow's designated initializer with matching types.
         let window: Retained<Self> = unsafe {
             msg_send![
-                Self::alloc(mtm),
+                super(Self::alloc(mtm).set_ivars(OnceCell::new())),
                 initWithContentRect: frame,
                 styleMask: NSWindowStyleMask::Borderless,
                 backing: NSBackingStoreType::Buffered,
@@ -78,8 +77,23 @@ impl OverlayWindow {
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
+        // The blur is always dark so that the white labels stay readable.
+        // SAFETY: a constant that AppKit exports on all supported systems.
+        window.setAppearance(
+            NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref(),
+        );
         window.setContentView(Some(&blur));
+
+        let grid = GridView::new(mtm, frame);
+        grid.setAutoresizingMask(blur.autoresizingMask());
+        blur.addSubview(&grid);
+        window.makeFirstResponder(Some(&grid));
+        window.ivars().get_or_init(|| grid);
         window
+    }
+
+    pub fn grid(&self) -> Option<&Retained<GridView>> {
+        self.ivars().get()
     }
 
     /// Covers the screen under the mouse pointer and takes keyboard focus.
