@@ -4,7 +4,7 @@
 
 Rampa brings back the classic Launchpad that macOS 26 Tahoe removed: a full-screen, blurred grid of your apps, with pages, folders and search. "Rampa" is Turkish for ramp.
 
-It is written entirely in Rust and talks to AppKit and Core Animation directly. There is no Swift, no Electron and no web view. The app is about 3 MB per architecture, and the disk image with both the Apple Silicon and the Intel build is 2.5 MB (version 0.1.0).
+It is written entirely in Rust and talks to AppKit and Core Animation directly. There is no Swift, no Electron and no web view. The app is about 3 MB per architecture, and the disk image with both the Apple Silicon and the Intel build is 2.6 MB (version 0.1.0).
 
 ## Features
 

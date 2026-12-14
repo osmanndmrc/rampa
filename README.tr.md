@@ -4,7 +4,7 @@
 
 Rampa, macOS 26 Tahoe ile kaldırılan klasik Launchpad'i geri getirir: uygulamaların tam ekranda, bulanık arka plan üzerinde; sayfalar, klasörler ve aramayla birlikte.
 
-Tamamen Rust ile yazıldı; AppKit ve Core Animation'ı doğrudan kullanır. Swift, Electron ya da web görünümü içermez. Uygulama, mimari başına yaklaşık 3 MB'tır; hem Apple Silicon hem Intel sürümünü içeren disk görüntüsü 2,5 MB'tır (sürüm 0.1.0).
+Tamamen Rust ile yazıldı; AppKit ve Core Animation'ı doğrudan kullanır. Swift, Electron ya da web görünümü içermez. Uygulama, mimari başına yaklaşık 3 MB'tır; hem Apple Silicon hem Intel sürümünü içeren disk görüntüsü 2,6 MB'tır (sürüm 0.1.0).
 
 ## Özellikler
 
