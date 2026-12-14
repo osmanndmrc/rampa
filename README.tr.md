@@ -1,0 +1,108 @@
+# Rampa
+
+[English](README.md) | **Türkçe**
+
+Rampa, macOS 26 Tahoe ile kaldırılan klasik Launchpad'i geri getirir: uygulamaların tam ekranda, bulanık arka plan üzerinde; sayfalar, klasörler ve aramayla birlikte.
+
+Tamamen Rust ile yazıldı; AppKit ve Core Animation'ı doğrudan kullanır. Swift, Electron ya da web görünümü içermez. Uygulama, mimari başına yaklaşık 1 MB'tır. Hem Apple Silicon hem Intel sürümünü içeren disk görüntüsü de yaklaşık 1 MB'lık bir indirmedir.
+
+## Özellikler
+
+- Trackpad'de kaydırarak, fare tekerleğiyle ya da ok tuşlarıyla çevrilen uygulama sayfaları
+- Türkçe karakterlere takılmayan, uygulamaları özgün İngilizce adlarıyla da bulan bulanık arama
+- Sürükleyerek düzenleme: ikonlar sallanana kadar birini basılı tut, sonra istediğin yere, istersen başka bir sayfaya taşı
+- Klasörler
+- Değiştirilebilen genel kısayolla ya da 3-5 parmakla kıstırarak açma
+- Çalışırken yüklenen ve silinen uygulamaları fark etme
+- Veritabanı hâlâ Mac'indeyse eski Launchpad'deki sayfaları ve klasörleri içe aktarma
+- Sütun, satır, ikon boyutu, uygulama adları ve girişte başlatma ayarları
+- Mac'inin diline göre Türkçe ya da İngilizce arayüz
+
+## Kurulum
+
+Rampa, Apple Silicon ya da Intel işlemcili bir Mac'te macOS 13 Ventura veya sonrasını gerektirir.
+
+1. `Rampa-<sürüm>.dmg` dosyasını bu deponun Releases sayfasından indir ya da [kendin derle](#derleme).
+2. Dosyayı aç ve Rampa'yı Applications (Uygulamalar) klasörüne sürükle.
+3. Rampa'yı aç.
+
+### İlk açılış
+
+Apple tarafından onaylanmamış (notarize edilmemiş) sürümler ilk açılışta engellenir. Rampa'ya izin vermek için:
+
+1. Rampa'yı bir kez aç ve uyarıyı, uygulamayı Çöp Sepeti'ne taşımadan kapat.
+2. **Sistem Ayarları > Gizlilik ve Güvenlik** bölümünü aç ve **Güvenlik** başlığına in.
+3. Rampa ile ilgili iletinin yanındaki **Yine de Aç** düğmesini tıkla ve onayla. Düğme, açma denemesinden sonra yalnızca yaklaşık bir saat görünür.
+
+macOS bunu indirilen her sürüm için bir kez sorar. Her sürümün yanında, indirdiğin dosyayı doğrulaman için bir `.sha256` dosyası bulunur. İki dosya aynı klasördeyken:
+
+```bash
+shasum -a 256 -c Rampa-<sürüm>.dmg.sha256
+```
+
+## Kullanım
+
+| Ne için | Ne yapmalı |
+|---|---|
+| Rampa'yı göstermek ya da gizlemek | Control + Option + L ya da Rampa'yı yeniden aç |
+| Trackpad ile açmak | 3-5 parmakla kıstır; kapatmak için parmaklarını aç |
+| Aramak | Yazmaya başla |
+| Uygulama açmak | Tıkla ya da ok tuşlarıyla seçip Return'e bas |
+| Düzenlemek | Bir ikonu basılı tut, sonra sürükle |
+| Düzenlemeden çıkmak, aramayı temizlemek ya da kapatmak | Esc |
+| Ayarları açmak | Command + virgül ya da dişli düğmesi |
+| Çıkmak | Command + Q |
+
+Rampa çalışırken Dock'ta görünmez. Kısayolun her zaman hazır olması için ayarlarından **Girişte başlat** seçeneğini aç.
+
+### Kıstırma hareketi
+
+macOS'in de bir kıstırma hareketi vardır; Uygulamalar'ı (macOS 26 öncesinde Launchpad'i) açar. Bu hareket açıksa tek kıstırma ikisini birden tetikler. Kıstırmayı Rampa'ya bırakmak için **Sistem Ayarları > İzleme Dörtgeni > Daha Fazla Hareket** bölümünde **Uygulamalar** ya da **Launchpad** seçeneğini kapat. Rampa'nın ayarlarındaki **Trackpad Ayarları…** düğmesi seni oraya götürür.
+
+Sistemin hareketini kullanmayı sürdürmek istersen Rampa'nın ayarlarından kıstırmayı kapat.
+
+## Gizlilik
+
+- Rampa'da ağ kodu yoktur: kullanım verisi toplamaz, güncelleme denetlemez.
+- Erişilebilirlik ya da Giriş İzleme gibi hiçbir izne ihtiyaç duymaz.
+- macOS'te sistem genelinde kıstırmayı algılayan herkese açık bir API yoktur. Bu yüzden Rampa, trackpad'i Apple'ın özel MultitouchSupport framework'ü üzerinden okur. Framework yalnızca bu hareket için kullanılır, hareket kapalıyken trackpad okunmaz. Apple framework'ü kaldırırsa yalnızca bu hareket çalışmaz olur.
+
+## Veriler nerede saklanır?
+
+| Ne | Nerede |
+|---|---|
+| Sayfalar ve klasörler | `~/Library/Application Support/Rampa/layout.json` |
+| Ayarlar | `~/Library/Application Support/Rampa/settings.json` |
+| İkon önbelleği | `~/Library/Caches/Rampa/icons` |
+
+Kaldırmak için **Girişte başlat** seçeneğini kapat, Rampa'dan çık, uygulamayı ve bu iki `Rampa` klasörünü sil.
+
+## Derleme
+
+Güncel bir kararlı [Rust](https://rustup.rs) sürümü ve Apple'ın Command Line Tools paketi (`xcode-select --install`) gerekir. Bu deponun bir kopyasında:
+
+```bash
+cargo run                          # paketlemeden çalıştır
+./scripts/bundle.sh                # bu Mac için target/release/Rampa.app
+./scripts/bundle.sh --universal    # Apple Silicon ve Intel için
+./scripts/dmg.sh                   # target/release/Rampa-<sürüm>.dmg
+./scripts/app-icon.py              # assets/AppIcon.icns dosyasını yeniden çiz
+```
+
+Universal derleme iki hedefi de gerektirir: `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
+
+Derlemeler ad hoc imzalanır. Developer ID ile imzalama ve notarize etme adımları `bundle.sh`, `dmg.sh` ve `.github/workflows/release.yml` dosyalarının başında açıklanır.
+
+Bir değişiklik göndermeden önce şunları çalıştır:
+
+```bash
+cargo fmt
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+## Lisans
+
+[MIT](LICENSE). Arama, MPL 2.0 lisanslı [nucleo-matcher](https://crates.io/crates/nucleo-matcher) kütüphanesini değiştirmeden kullanır; kaynak kodu bu bağlantıdadır.
+
+Rampa'nın Apple ile bir bağı yoktur. Launchpad ve macOS, Apple Inc.'in ticari markalarıdır.
