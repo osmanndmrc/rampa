@@ -175,7 +175,7 @@ impl GridView {
                 self.ivars().pages.addSublayer(item.layer());
             }
             state.items = items;
-            state.sections = state.layout.arrange(&keys);
+            state.sections = state.layout.arrange(&keys).sections;
             state.keys = keys;
             state.pressed = None;
         });
@@ -208,7 +208,7 @@ impl GridView {
             let mut state = self.ivars().state.borrow_mut();
             state.layout = Layout::default();
             state.layout.save();
-            state.sections = state.layout.arrange(&state.keys);
+            state.sections = state.layout.arrange(&state.keys).sections;
         }
         self.relayout();
     }

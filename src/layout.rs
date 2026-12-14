@@ -15,7 +15,31 @@ const FILE: &str = "layout.json";
 /// Empty until the user moves something; apps are then sorted by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Layout {
-    sections: Vec<Vec<String>>,
+    pub sections: Vec<Vec<Entry>>,
+}
+
+/// Apps are identified by bundle identifier, or by path when another copy
+/// already uses the identifier.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Entry {
+    App(String),
+    Folder { name: String, apps: Vec<String> },
+}
+
+/// A layout resolved to indices. An index below the number of apps is an app;
+/// the ones after that are folders, in order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Arrangement {
+    pub sections: Vec<Vec<usize>>,
+    pub folders: Vec<Folder>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Folder {
+    pub name: String,
+    /// Indices of apps.
+    pub apps: Vec<usize>,
 }
 
 impl Layout {
@@ -27,36 +51,61 @@ impl Layout {
         storage::save(FILE, self);
     }
 
-    /// `keys` identify the items that `sections` refers to by index.
-    pub fn new(sections: &[Vec<usize>], keys: &[String]) -> Self {
-        let name = |index: &usize| keys.get(*index).cloned();
+    /// `keys` identify the apps that `arrangement` refers to by index.
+    pub fn new(arrangement: &Arrangement, keys: &[String]) -> Self {
+        let entry = |index: &usize| {
+            if let Some(key) = keys.get(*index) {
+                return Some(Entry::App(key.clone()));
+            }
+            let folder = arrangement.folders.get(*index - keys.len())?;
+            let apps = folder.apps.iter();
+            Some(Entry::Folder {
+                name: folder.name.clone(),
+                apps: apps.filter_map(|app| keys.get(*app).cloned()).collect(),
+            })
+        };
         Self {
-            sections: sections
+            sections: arrangement
+                .sections
                 .iter()
-                .map(|section| section.iter().filter_map(name).collect())
+                .map(|section| section.iter().filter_map(entry).collect())
                 .collect(),
         }
     }
 
-    /// Arranges the items with these keys. Unknown ones go to the end, in the
-    /// given order, and saved ones that are gone are left out.
-    pub fn arrange(&self, keys: &[String]) -> Vec<Vec<usize>> {
+    /// Arranges the apps with these keys. Unknown ones go to the end, in the
+    /// given order. Saved apps that are gone are left out, and so are folders
+    /// without any app left.
+    pub fn arrange(&self, keys: &[String]) -> Arrangement {
         let mut remaining: HashMap<&str, usize> = keys
             .iter()
             .enumerate()
             .map(|(index, key)| (key.as_str(), index))
             .collect();
-        let mut sections: Vec<Vec<usize>> = self
-            .sections
-            .iter()
-            .map(|section| {
-                let known = section.iter();
-                known
-                    .filter_map(|key| remaining.remove(key.as_str()))
-                    .collect()
-            })
-            .collect();
-        sections.retain(|section| !section.is_empty());
+        let mut folders = Vec::new();
+        let mut sections: Vec<Vec<usize>> = Vec::new();
+        for section in &self.sections {
+            let mut indices = Vec::new();
+            for entry in section {
+                match entry {
+                    Entry::App(key) => indices.extend(remaining.remove(key.as_str())),
+                    Entry::Folder { name, apps } => {
+                        let apps: Vec<_> = apps
+                            .iter()
+                            .filter_map(|key| remaining.remove(key.as_str()))
+                            .collect();
+                        if !apps.is_empty() {
+                            indices.push(keys.len() + folders.len());
+                            let name = name.clone();
+                            folders.push(Folder { name, apps });
+                        }
+                    }
+                }
+            }
+            if !indices.is_empty() {
+                sections.push(indices);
+            }
+        }
 
         let mut new: Vec<_> = remaining.into_values().collect();
         new.sort_unstable();
@@ -64,7 +113,7 @@ impl Layout {
             Some(last) => last.extend(new),
             None => sections.push(new),
         }
-        sections
+        Arrangement { sections, folders }
     }
 }
 
@@ -125,34 +174,62 @@ mod tests {
 
     fn layout(sections: &[&str]) -> Layout {
         Layout {
-            sections: sections.iter().map(|names| keys(names)).collect(),
+            sections: sections
+                .iter()
+                .map(|names| keys(names).into_iter().map(Entry::App).collect())
+                .collect(),
         }
     }
 
     #[test]
     fn untouched_layout_keeps_the_given_order() {
-        assert_eq!(Layout::default().arrange(&keys("abc")), [[0, 1, 2]]);
-        assert_eq!(Layout::default().arrange(&[]), [Vec::<usize>::new()]);
+        assert_eq!(
+            Layout::default().arrange(&keys("abc")).sections,
+            [[0, 1, 2]]
+        );
+        assert_eq!(
+            Layout::default().arrange(&[]).sections,
+            [Vec::<usize>::new()]
+        );
     }
 
     #[test]
     fn new_apps_go_last_and_missing_ones_disappear() {
         let arranged = layout(&["cxa", "x", "d"]).arrange(&keys("abcde"));
-        assert_eq!(arranged, [vec![2, 0], vec![3, 1, 4]]);
+        assert_eq!(arranged.sections, [vec![2, 0], vec![3, 1, 4]]);
     }
 
     #[test]
     fn repeated_keys_show_one_item_once() {
-        assert_eq!(layout(&["aa", "a"]).arrange(&keys("a")), [[0]]);
+        assert_eq!(layout(&["aa", "a"]).arrange(&keys("a")).sections, [[0]]);
     }
 
     #[test]
     fn survives_a_round_trip() {
-        let sections = vec![vec![2, 0], vec![1]];
-        let layout = Layout::new(&sections, &keys("abc"));
+        let arrangement = Arrangement {
+            sections: vec![vec![2, 4], vec![5, 0]],
+            folders: vec![
+                Folder {
+                    name: "Work".into(),
+                    apps: vec![3, 1],
+                },
+                Folder {
+                    name: String::new(),
+                    apps: vec![9],
+                },
+            ],
+        };
+        // Four apps, so that 4 and 5 are folders; the second one has no app.
+        let layout = Layout::new(&arrangement, &keys("abcd"));
         let json = serde_json::to_string(&layout).unwrap();
+        assert_eq!(
+            json,
+            r#"{"sections":[["c",{"name":"Work","apps":["d","b"]}],[{"name":"","apps":[]},"a"]]}"#
+        );
         let read: Layout = serde_json::from_str(&json).unwrap();
-        assert_eq!(read.arrange(&keys("abc")), sections);
+        let read = read.arrange(&keys("abcd"));
+        assert_eq!(read.sections, [vec![2, 4], vec![0]]);
+        assert_eq!(read.folders, arrangement.folders[..1]);
     }
 
     #[test]

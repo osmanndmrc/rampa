@@ -10,7 +10,7 @@ use objc2_foundation::{NSNumber, NSPoint, NSTimer, ns_string};
 use objc2_quartz_core::{CABasicAnimation, CAMediaTiming};
 
 use super::{GridView, State, animated, without_animation};
-use crate::layout::{self, Layout};
+use crate::layout::{self, Arrangement, Layout};
 
 /// Holding an icon this long starts the edit mode.
 const HOLD_SECONDS: f64 = 0.5;
@@ -254,7 +254,11 @@ impl GridView {
             let sections = layout::to_sections(drag.preview(capacity), capacity);
             if sections != state.sections {
                 state.sections = sections;
-                state.layout = Layout::new(&state.sections, &state.keys);
+                let arrangement = Arrangement {
+                    sections: state.sections.clone(),
+                    folders: Vec::new(),
+                };
+                state.layout = Layout::new(&arrangement, &state.keys);
                 state.layout.save();
             }
         }
