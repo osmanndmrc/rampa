@@ -4,7 +4,7 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSColor, NSFont, NSFontWeightMedium};
-use objc2_core_foundation::CFType;
+use objc2_core_foundation::{CFType, CGAffineTransform};
 use objc2_foundation::{NSRect, NSString};
 use objc2_quartz_core::{
     CALayer, CATextLayer, kCAAlignmentCenter, kCAGravityResizeAspect, kCATruncationEnd,
@@ -75,6 +75,20 @@ impl IconLayer {
         let contents: &AnyObject = (**icon).as_ref();
         // SAFETY: a CGImage is a valid value for layer contents.
         unsafe { self.icon.setContents(Some(contents)) };
+    }
+
+    /// A lifted icon follows the pointer during a drag.
+    pub fn set_lifted(&self, lifted: bool) {
+        let scale = if lifted { 1.12 } else { 1.0 };
+        self.root.setAffineTransform(CGAffineTransform {
+            a: scale,
+            b: 0.0,
+            c: 0.0,
+            d: scale,
+            tx: 0.0,
+            ty: 0.0,
+        });
+        self.root.setOpacity(if lifted { 0.9 } else { 1.0 });
     }
 
     pub fn set_pressed(&self, pressed: bool) {

@@ -141,6 +141,11 @@ impl AppDelegate {
                 self.hotkey().set(Some(settings.hotkey));
                 settings.save();
             }
+            Event::SortByName => {
+                if let Some(grid) = self.window().grid() {
+                    grid.reset_layout();
+                }
+            }
             // Otherwise pressing the current shortcut would close the window
             // instead of being recorded.
             Event::RecordingStarted => self.hotkey().set(None),

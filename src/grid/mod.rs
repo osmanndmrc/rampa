@@ -1,10 +1,13 @@
 //! The paged icon grid.
 
+mod edit_mode;
 mod icon_layer;
 mod metrics;
 mod paging;
+mod slots;
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -20,13 +23,16 @@ use objc2_quartz_core::{
 use crate::catalog::{App, Icon};
 use crate::i18n::Text;
 use crate::launch;
+use crate::layout::{self, Layout};
 use crate::search::Searcher;
 use crate::settings::Settings;
 use crate::window::OverlayWindow;
+use edit_mode::Edit;
 use icon_layer::IconLayer;
 pub use metrics::Direction;
 use metrics::Metrics;
 use paging::Pager;
+use slots::Slots;
 
 const NO_RESULTS_FONT_SIZE: f64 = 28.0;
 const TURN_SECONDS: f64 = 0.35;
@@ -46,16 +52,22 @@ pub struct Ivars {
 
 struct State {
     items: Vec<IconLayer>,
-    /// Indices into `items`, in display order.
-    shown: Vec<usize>,
+    /// Identify `items` in the saved layout.
+    keys: Vec<String>,
+    layout: Layout,
+    /// The layout as indices into `items`.
+    sections: Vec<Vec<usize>>,
+    /// What is on screen: the layout, a drag preview or search results.
+    slots: Slots,
+    edit: Edit,
     query: String,
     searcher: Searcher,
     settings: Settings,
-    /// Positions below index into `shown`.
+    /// Both refer to a slot.
     selected: Option<usize>,
+    pressed: Option<usize>,
     metrics: Metrics,
     pager: Pager,
-    pressed: Option<usize>,
     last_wheel_turn: Option<Instant>,
 }
 
@@ -93,6 +105,11 @@ define_class!(
             self.press(self.location(event));
         }
 
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            self.edit_dragged(self.location(event));
+        }
+
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
             self.release(self.location(event));
@@ -110,7 +127,11 @@ impl GridView {
             no_results: no_results_layer(),
             state: RefCell::new(State {
                 items: Vec::new(),
-                shown: Vec::new(),
+                keys: Vec::new(),
+                layout: Layout::load(),
+                sections: Vec::new(),
+                slots: Slots::default(),
+                edit: Edit::default(),
                 query: String::new(),
                 searcher: Searcher::new(),
                 metrics: Metrics::new(frame.size, &settings),
@@ -138,7 +159,9 @@ impl GridView {
     }
 
     pub fn set_apps(&self, apps: Vec<App>) {
+        self.stop_editing();
         let mtm = self.mtm();
+        let keys = layout_keys(&apps);
         let items: Vec<_> = apps
             .into_iter()
             .map(|app| IconLayer::new(app, mtm))
@@ -152,7 +175,9 @@ impl GridView {
                 self.ivars().pages.addSublayer(item.layer());
             }
             state.items = items;
-            state.filter();
+            state.sections = state.layout.arrange(&keys);
+            state.keys = keys;
+            state.pressed = None;
         });
         self.relayout();
     }
@@ -176,16 +201,31 @@ impl GridView {
         self.relayout();
     }
 
-    /// Shows only matching apps. An empty query shows all of them.
-    pub fn set_query(&self, query: &str) {
+    /// Forgets the user's arrangement and sorts the apps by name.
+    pub fn reset_layout(&self) {
+        self.stop_editing();
         {
             let mut state = self.ivars().state.borrow_mut();
-            let query = query.trim();
-            if state.query == query {
-                return;
-            }
+            state.layout = Layout::default();
+            state.layout.save();
+            state.sections = state.layout.arrange(&state.keys);
+        }
+        self.relayout();
+    }
+
+    /// Shows only matching apps. An empty query shows all of them.
+    pub fn set_query(&self, query: &str) {
+        let query = query.trim();
+        if self.ivars().state.borrow().query == query {
+            return;
+        }
+        self.stop_editing();
+        {
+            let mut state = self.ivars().state.borrow_mut();
+            state.clear_pressed();
             state.query = query.to_owned();
-            state.filter();
+            // Return opens the best match right away.
+            state.selected = (!query.is_empty()).then_some(0);
             state.pager.go_to(0);
         }
         self.relayout();
@@ -194,12 +234,11 @@ impl GridView {
     pub fn move_selection(&self, direction: Direction) {
         let page = {
             let mut state = self.ivars().state.borrow_mut();
-            let count = state.shown.len();
-            if count == 0 {
+            if state.slots.is_empty() || state.edit.active {
                 return;
             }
             let next = match state.selected {
-                Some(from) => state.metrics.step(from, direction, count),
+                Some(from) => state.slots.step(from, direction),
                 None => state.pager.page() * state.metrics.per_page(),
             };
             state.selected = Some(next);
@@ -231,35 +270,55 @@ impl GridView {
     }
 
     fn relayout(&self) {
+        without_animation(|| {
+            let mut state = self.ivars().state.borrow_mut();
+            state.metrics = Metrics::new(self.bounds().size, &state.settings);
+            self.ivars().stage.setFrame(self.bounds());
+            self.arrange(&mut state);
+        });
+    }
+
+    /// Puts every icon where it belongs, using the current transaction.
+    fn arrange(&self, state: &mut State) {
         let scale = self
             .window()
             .map_or(2.0, |window| window.backingScaleFactor());
+        state.fill_slots();
+        let pages = match &state.edit.drag {
+            Some(drag) => drag.page_count().max(state.slots.pages()),
+            None => state.slots.pages(),
+        };
+        state.pager.resize(pages, state.metrics.size.width);
+
+        let dragged = state.edit.drag.as_ref().map(|drag| drag.item);
+        let mut hidden = vec![true; state.items.len()];
+        for (slot, index) in state.slots.iter() {
+            let Some(item) = state.items.get(index) else {
+                continue;
+            };
+            hidden[index] = false;
+            if Some(index) != dragged {
+                item.place(state.metrics.cell(slot), &state.metrics, scale);
+            }
+        }
+        for (item, _) in state.items.iter().zip(hidden).filter(|(_, hidden)| *hidden) {
+            item.hide();
+        }
         without_animation(|| {
-            let mut guard = self.ivars().state.borrow_mut();
-            let state = &mut *guard;
-            state.metrics = Metrics::new(self.bounds().size, &state.settings);
-            self.ivars().stage.setFrame(self.bounds());
-            let pages = state.metrics.page_count(state.shown.len());
-            state.pager.resize(pages, state.metrics.size.width);
-            for item in &state.items {
-                item.hide();
-            }
-            for (position, &index) in state.shown.iter().enumerate() {
-                if let Some(item) = state.items.get(index) {
-                    item.place(state.metrics.cell(position), &state.metrics, scale);
-                }
-            }
             self.show_selection(state);
             self.show_no_results(state, scale);
             self.rebuild_dots(state);
-            self.show_position(state);
         });
+        self.show_position(state);
     }
 
     fn show_selection(&self, state: &State) {
         let layer = &self.ivars().selection;
-        layer.setHidden(state.selected.is_none());
-        if let Some(index) = state.selected {
+        let selected = state
+            .selected
+            .filter(|slot| state.slots.get(*slot).is_some());
+        layer.setHidden(selected.is_none());
+        if let Some(index) = selected {
             let cell = state.metrics.cell(index);
             let mut frame = state.metrics.selection();
             frame.origin.x += cell.origin.x;
@@ -272,7 +331,7 @@ impl GridView {
     fn show_no_results(&self, state: &State, scale: f64) {
         let size = state.metrics.size;
         let layer = &self.ivars().no_results;
-        layer.setHidden(state.query.is_empty() || !state.shown.is_empty());
+        layer.setHidden(state.query.is_empty() || !state.slots.is_empty());
         layer.setContentsScale(scale);
         layer.setFrame(NSRect::new(
             NSPoint::new(0.0, (size.height / 2.0).round()),
@@ -319,15 +378,7 @@ impl GridView {
     fn change_page(&self, change: impl FnOnce(&mut Pager)) {
         let mut state = self.ivars().state.borrow_mut();
         change(&mut state.pager);
-        CATransaction::begin();
-        CATransaction::setAnimationDuration(TURN_SECONDS);
-        // SAFETY: a constant that QuartzCore exports on all systems.
-        let ease_out = unsafe { kCAMediaTimingFunctionEaseOut };
-        CATransaction::setAnimationTimingFunction(Some(&CAMediaTimingFunction::functionWithName(
-            ease_out,
-        )));
-        self.show_position(&state);
-        CATransaction::commit();
+        animated(TURN_SECONDS, || self.show_position(&state));
     }
 
     fn scroll(&self, event: &NSEvent) {
@@ -377,34 +428,38 @@ impl GridView {
     }
 
     fn press(&self, point: NSPoint) {
-        let mut state = self.ivars().state.borrow_mut();
-        state.pressed = state.item_at(point);
-        if let Some(item) = state.pressed.and_then(|index| state.item(index)) {
-            without_animation(|| item.set_pressed(true));
+        {
+            let mut state = self.ivars().state.borrow_mut();
+            state.pressed = state.slot_at(point);
+            if let Some(item) = state.pressed.and_then(|slot| state.item(slot)) {
+                without_animation(|| item.set_pressed(true));
+            }
         }
+        self.edit_pressed(point);
     }
 
     fn release(&self, point: NSPoint) {
-        let mut state = self.ivars().state.borrow_mut();
-        let pressed = state.pressed.take();
-        if let Some(item) = pressed.and_then(|index| state.item(index)) {
-            item.set_pressed(false);
+        if self.edit_released() {
+            return;
         }
-        let released = state.item_at(point);
+        let mut state = self.ivars().state.borrow_mut();
+        let pressed = state.clear_pressed();
+        let released = state.slot_at(point);
         let dot = state.metrics.dot_at(point, state.pager.pages());
+        let editing = state.edit.active;
         let path = released
-            .filter(|_| released == pressed)
-            .and_then(|index| state.path(index));
+            .filter(|_| released == pressed && !editing)
+            .and_then(|slot| state.path(slot));
         // Everything below can call back into this view.
         drop(state);
 
         if let Some(path) = path {
             self.open(&path);
         } else if pressed.is_some() || released.is_some() {
-            // Dragged off or onto an icon: not a click.
+            // Not a click, or one that only starts or continues editing.
         } else if let Some(page) = dot {
             self.change_page(|pager| pager.go_to(page));
-        } else {
+        } else if !self.cancel_edit() {
             self.dismiss_overlay();
         }
     }
@@ -424,32 +479,55 @@ impl GridView {
 }
 
 impl State {
-    fn item_at(&self, point: NSPoint) -> Option<usize> {
+    fn slot_at(&self, point: NSPoint) -> Option<usize> {
         self.metrics
-            .item_at(point, self.pager.page(), self.shown.len())
+            .item_at(point, self.pager.page(), self.slots.len())
+            .filter(|slot| self.slots.get(*slot).is_some())
     }
 
-    fn item(&self, position: usize) -> Option<&IconLayer> {
-        self.items.get(*self.shown.get(position)?)
+    fn item(&self, slot: usize) -> Option<&IconLayer> {
+        self.items.get(self.slots.get(slot)?)
     }
 
-    fn path(&self, position: usize) -> Option<PathBuf> {
-        self.item(position).map(|item| item.app.path.clone())
+    fn path(&self, slot: usize) -> Option<PathBuf> {
+        self.item(slot).map(|item| item.app.path.clone())
     }
 
-    /// Recomputes what is shown after the items or the query changed.
-    fn filter(&mut self) {
-        self.pressed = None;
-        if self.query.is_empty() {
-            self.shown = (0..self.items.len()).collect();
-            self.selected = None;
-        } else {
-            let names = self.items.iter().map(|item| &item.haystack);
-            self.shown = self.searcher.search(&self.query, names);
-            // Return opens the best match right away.
-            self.selected = (!self.shown.is_empty()).then_some(0);
+    /// Ends a press and returns the slot that was pressed.
+    fn clear_pressed(&mut self) -> Option<usize> {
+        let pressed = self.pressed.take()?;
+        if let Some(item) = self.item(pressed) {
+            item.set_pressed(false);
         }
+        Some(pressed)
     }
+
+    fn fill_slots(&mut self) {
+        let capacity = self.metrics.per_page();
+        let pages = if !self.query.is_empty() {
+            let names = self.items.iter().map(|item| &item.haystack);
+            layout::to_pages(&[self.searcher.search(&self.query, names)], capacity)
+        } else if let Some(drag) = &self.edit.drag {
+            drag.preview(capacity)
+        } else {
+            layout::to_pages(&self.sections, capacity)
+        };
+        self.slots = Slots::new(&pages, self.metrics.columns(), capacity);
+    }
+}
+
+/// Bundle identifiers, or paths for further copies of the same app.
+fn layout_keys(apps: &[App]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    apps.iter()
+        .map(|app| {
+            if seen.insert(&app.bundle_id) {
+                app.bundle_id.clone()
+            } else {
+                app.path.to_string_lossy().into_owned()
+            }
+        })
+        .collect()
 }
 
 fn selection_layer() -> Retained<CALayer> {
@@ -478,6 +556,18 @@ fn no_results_layer() -> Retained<CATextLayer> {
 fn without_animation(change: impl FnOnce()) {
     CATransaction::begin();
     CATransaction::setDisableActions(true);
+    change();
+    CATransaction::commit();
+}
+
+fn animated(seconds: f64, change: impl FnOnce()) {
+    CATransaction::begin();
+    CATransaction::setAnimationDuration(seconds);
+    // SAFETY: a constant that QuartzCore exports on all systems.
+    let ease_out = unsafe { kCAMediaTimingFunctionEaseOut };
+    CATransaction::setAnimationTimingFunction(Some(&CAMediaTimingFunction::functionWithName(
+        ease_out,
+    )));
     change();
     CATransaction::commit();
 }

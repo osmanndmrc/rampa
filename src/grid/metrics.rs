@@ -65,26 +65,19 @@ impl Metrics {
         index / self.per_page()
     }
 
-    pub fn page_count(&self, items: usize) -> usize {
-        items.div_ceil(self.per_page()).max(1)
+    pub fn columns(&self) -> usize {
+        self.columns
     }
 
-    /// Where the selection goes when an arrow key is pressed.
-    pub fn step(&self, from: usize, direction: Direction, items: usize) -> usize {
-        let last = items.saturating_sub(1);
-        let row = from % self.per_page() / self.columns;
-        match direction {
-            Direction::Left => from.saturating_sub(1),
-            Direction::Right => (from + 1).min(last),
-            Direction::Up if row > 0 => from - self.columns,
-            Direction::Down if row + 1 < self.rows => {
-                let below = from + self.columns;
-                // A shorter row below still takes the selection.
-                let has_row_below = last / self.columns > from / self.columns;
-                if has_row_below { below.min(last) } else { from }
-            }
-            Direction::Up | Direction::Down => from,
-        }
+    /// Cell of the page nearest to `point` (view coordinates).
+    pub fn position_at(&self, point: NSPoint) -> usize {
+        let top = self.size.height * (1.0 - TOP_MARGIN);
+        let column = (point.x - self.size.width * SIDE_MARGIN) / self.cell.width;
+        let row = (top - point.y) / self.cell.height;
+        // Casting saturates, so anything left of or above the grid becomes 0.
+        let column = (column as usize).min(self.columns - 1);
+        let row = (row as usize).min(self.rows - 1);
+        row * self.columns + column
     }
 
     /// Highlight behind the selected item, inside its cell.
@@ -195,14 +188,6 @@ mod tests {
     }
 
     #[test]
-    fn counts_pages() {
-        let m = metrics();
-        assert_eq!(m.page_count(0), 1);
-        assert_eq!(m.page_count(35), 1);
-        assert_eq!(m.page_count(36), 2);
-    }
-
-    #[test]
     fn fills_rows_from_the_top_left() {
         let m = metrics();
         assert!(m.cell(1).origin.x > m.cell(0).origin.x);
@@ -265,19 +250,17 @@ mod tests {
     }
 
     #[test]
-    fn arrows_move_within_bounds() {
-        use Direction::{Down, Left, Right, Up};
+    fn finds_the_nearest_cell() {
         let m = metrics();
-        assert_eq!(m.step(0, Left, 40), 0);
-        assert_eq!(m.step(34, Right, 40), 35);
-        assert_eq!(m.step(39, Right, 40), 39);
-        assert_eq!(m.step(3, Up, 40), 3);
-        assert_eq!(m.step(10, Up, 40), 3);
-        assert_eq!(m.step(3, Down, 40), 10);
-        // Last row of a page does not spill onto the next one.
-        assert_eq!(m.step(30, Down, 40), 30);
-        // Nine items: the second row only has two.
-        assert_eq!(m.step(5, Down, 9), 8);
-        assert_eq!(m.step(7, Down, 9), 7);
+        for index in [0, 6, 17, 34] {
+            let cell = m.cell(index);
+            let centre = NSPoint::new(
+                cell.origin.x + cell.size.width / 2.0,
+                cell.origin.y + cell.size.height / 2.0,
+            );
+            assert_eq!(m.position_at(centre), index);
+        }
+        assert_eq!(m.position_at(NSPoint::new(-50.0, 2000.0)), 0);
+        assert_eq!(m.position_at(NSPoint::new(5000.0, -50.0)), 34);
     }
 }

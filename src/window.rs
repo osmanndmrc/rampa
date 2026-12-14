@@ -196,7 +196,9 @@ impl OverlayWindow {
         } else if command == sel!(insertNewline:) {
             grid.open_selected();
         } else if command == sel!(cancelOperation:) {
-            if search.stringValue().is_empty() {
+            if grid.cancel_edit() {
+                // Esc first ends a drag or the edit mode.
+            } else if search.stringValue().is_empty() {
                 self.dismiss();
             } else {
                 self.clear_search();
@@ -243,6 +245,9 @@ impl OverlayWindow {
             return;
         }
         self.ivars().closing.set(true);
+        if let Some(grid) = self.grid() {
+            grid.stop_editing();
+        }
         // The settings window would otherwise come back with the overlay.
         for window in NSApplication::sharedApplication(self.mtm()).windows() {
             if *window != **self {

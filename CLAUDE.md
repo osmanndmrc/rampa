@@ -1,6 +1,6 @@
 # CLAUDE.md — Rampa
 
-> Çalışma adı **Rampa**. İsim kesinleşirse proje genelinde `rampa` / `Rampa` geçen yerleri değiştir.
+> İsim kesinleşti: **Rampa**.
 
 ## Proje nedir?
 Rampa, macOS 26 Tahoe'da kaldırılan klasik **Launchpad**'in yerine geçen, **tamamen native Rust** ile yazılmış, açık kaynak (MIT) bir uygulama başlatıcı.

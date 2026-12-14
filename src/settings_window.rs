@@ -9,10 +9,11 @@ use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSBackingStoreType, NSBeep, NSButton, NSControlStateValue, NSControlStateValueOff,
-    NSControlStateValueOn, NSEvent, NSEventMask, NSGridView, NSLayoutAttribute,
-    NSPopUpMenuWindowLevel, NSSlider, NSStackView, NSTextField, NSUserInterfaceLayoutOrientation,
-    NSView, NSWindow, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask, NSWorkspace,
+    NSAlert, NSAlertFirstButtonReturn, NSBackingStoreType, NSBeep, NSButton, NSControlStateValue,
+    NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventMask, NSGridView,
+    NSLayoutAttribute, NSModalResponse, NSPopUpMenuWindowLevel, NSSlider, NSStackView, NSTextField,
+    NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowCollectionBehavior,
+    NSWindowDelegate, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
     NSArray, NSEdgeInsets, NSNotification, NSPoint, NSRect, NSSize, NSString, NSURL, ns_string,
@@ -49,6 +50,7 @@ pub enum Event {
     Changed(Settings),
     RecordingStarted,
     RecordingStopped,
+    SortByName,
 }
 
 struct Slider {
@@ -93,6 +95,11 @@ define_class!(
             if let Some(url) = NSURL::URLWithString(&NSString::from_str(TRACKPAD_SETTINGS)) {
                 NSWorkspace::sharedWorkspace().openURL(&url);
             }
+        }
+
+        #[unsafe(method(sortByName:))]
+        fn sort_by_name(&self, _sender: &NSObject) {
+            self.confirm_sorting();
         }
 
         #[unsafe(method(openAtLogin:))]
@@ -141,7 +148,7 @@ impl SettingsWindow {
             NSButton::checkboxWithTitle_target_action(&Text::OpenAtLogin.get(), None, None, mtm)
         };
         // SAFETY: as above.
-        let (pinch, trackpad) = unsafe {
+        let (pinch, trackpad, sort) = unsafe {
             (
                 NSButton::checkboxWithTitle_target_action(&Text::Pinch.get(), None, None, mtm),
                 NSButton::buttonWithTitle_target_action(
@@ -150,6 +157,7 @@ impl SettingsWindow {
                     None,
                     mtm,
                 ),
+                NSButton::buttonWithTitle_target_action(&Text::SortByName.get(), None, None, mtm),
             )
         };
         open_at_login.setEnabled(login_item::is_available());
@@ -186,6 +194,7 @@ impl SettingsWindow {
                 as_view(&open_at_login),
                 as_view(&pinch),
                 as_view(&trackpad),
+                as_view(&sort),
                 as_view(&reset),
             ]),
             mtm,
@@ -235,6 +244,7 @@ impl SettingsWindow {
         }
         for (button, action) in [
             (&reset, sel!(reset:)),
+            (&sort, sel!(sortByName:)),
             (&trackpad, sel!(openTrackpadSettings:)),
             (&ivars.shortcut, sel!(record:)),
             (&ivars.open_at_login, sel!(openAtLogin:)),
@@ -263,6 +273,23 @@ impl SettingsWindow {
             ));
         }
         window.makeKeyAndOrderFront(None);
+    }
+
+    fn confirm_sorting(&self) {
+        let alert = NSAlert::new(self.mtm());
+        alert.setMessageText(&Text::SortQuestion.get());
+        alert.setInformativeText(&Text::SortDetail.get());
+        alert.addButtonWithTitle(&Text::Sort.get());
+        alert.addButtonWithTitle(&Text::Cancel.get());
+        let this = Weak::from(self);
+        let answered = RcBlock::new(move |answer: NSModalResponse| {
+            if answer == NSAlertFirstButtonReturn
+                && let Some(this) = this.load()
+            {
+                (this.ivars().on_event)(Event::SortByName);
+            }
+        });
+        alert.beginSheetModalForWindow_completionHandler(&self.ivars().window, Some(&answered));
     }
 
     fn start_recording(&self) {

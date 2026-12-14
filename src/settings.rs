@@ -1,15 +1,13 @@
 //! User preferences, stored as JSON.
 
-use std::fs;
-use std::io::ErrorKind;
 use std::ops::RangeInclusive;
-use std::path::{Path, PathBuf};
 
-use anyhow::Context;
 use global_hotkey::hotkey::HotKey;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::hotkey;
+use crate::{hotkey, storage};
+
+const FILE: &str = "settings.json";
 
 pub const COLUMNS: RangeInclusive<usize> = 4..=12;
 pub const ROWS: RangeInclusive<usize> = 3..=8;
@@ -43,38 +41,12 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Falls back to the defaults when the file is missing or damaged.
     pub fn load() -> Self {
-        let loaded = path().and_then(|path| Self::read(&path));
-        loaded.unwrap_or_else(|err| {
-            log::warn!("using default settings: {err:#}");
-            Self::default()
-        })
+        storage::load::<Self>(FILE).clamped()
     }
 
     pub fn save(&self) {
-        if let Err(err) = path().and_then(|path| self.write(&path)) {
-            log::error!("cannot save settings: {err:#}");
-        }
-    }
-
-    fn read(path: &Path) -> anyhow::Result<Self> {
-        let bytes = match fs::read(path) {
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Self::default()),
-            other => other?,
-        };
-        Ok(serde_json::from_slice::<Self>(&bytes)?.clamped())
-    }
-
-    fn write(&self, path: &Path) -> anyhow::Result<()> {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        // Renaming keeps a half-written file from ever being read.
-        let partial = path.with_added_extension("partial");
-        fs::write(&partial, serde_json::to_vec_pretty(self)?)?;
-        fs::rename(&partial, path)?;
-        Ok(())
+        storage::save(FILE, self);
     }
 
     /// The file can be edited by hand, so nothing in it is trusted.
@@ -97,37 +69,20 @@ fn hotkey_or_default<'de, D: Deserializer<'de>>(deserializer: D) -> Result<HotKe
     }))
 }
 
-fn path() -> anyhow::Result<PathBuf> {
-    let home = std::env::home_dir().context("no home directory")?;
-    Ok(home.join("Library/Application Support/Rampa/settings.json"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn file(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("rampa-{name}-{}/s.json", std::process::id()))
-    }
-
     #[test]
     fn round_trips() {
-        let path = file("round-trip");
         let settings = Settings {
             columns: 9,
             hotkey: "alt+Space".parse().unwrap(),
             show_names: false,
             ..Settings::default()
         };
-        settings.write(&path).unwrap();
-        let read = Settings::read(&path).unwrap();
-        fs::remove_dir_all(path.parent().unwrap()).unwrap();
-        assert_eq!(read, settings);
-    }
-
-    #[test]
-    fn missing_file_means_defaults() {
-        assert_eq!(Settings::read(&file("none")).unwrap(), Settings::default());
+        let json = serde_json::to_string(&settings).unwrap();
+        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), settings);
     }
 
     #[test]

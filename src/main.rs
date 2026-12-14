@@ -7,11 +7,13 @@ mod grid;
 mod hotkey;
 mod i18n;
 mod launch;
+mod layout;
 mod login_item;
 mod menu;
 mod search;
 mod settings;
 mod settings_window;
+mod storage;
 mod window;
 
 use anyhow::Context;
