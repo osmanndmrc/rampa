@@ -1,10 +1,29 @@
-# Rampa
+<p align="center">
+  <img src="docs/images/hero-tr.jpg" alt="Dizüstü ekranında Rampa: tam ekran uygulama ve klasör ızgarası">
+</p>
 
-[English](README.md) | **Türkçe**
+<p align="center">
+  <a href="README.md">English</a> · <b>Türkçe</b>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-13%2B-1c2b78?logo=apple" alt="macOS 13 ve sonrası">
+  <img src="https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-1c2b78" alt="Universal: Apple Silicon ve Intel">
+  <img src="https://img.shields.io/badge/Rust-%25100-f97427?logo=rust" alt="Rust ile yazıldı">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/lisans-MIT-1c2b78" alt="MIT lisansı"></a>
+</p>
+
+# Rampa
 
 Rampa, macOS 26 Tahoe ile kaldırılan klasik Launchpad'i geri getirir: uygulamaların tam ekranda, bulanık arka plan üzerinde; sayfalar, klasörler ve aramayla birlikte.
 
 Tamamen Rust ile yazıldı; AppKit ve Core Animation'ı doğrudan kullanır. Swift, Electron ya da web görünümü içermez. Uygulama, mimari başına yaklaşık 3 MB'tır; hem Apple Silicon hem Intel sürümünü içeren disk görüntüsü 2,6 MB'tır (sürüm 0.1.0).
+
+| Klasörler | Arama | Ayarlar |
+|:---:|:---:|:---:|
+| <img src="docs/images/folder-tr.jpg" alt="On iki uygulamalı açık bir klasör"> | <img src="docs/images/search-tr.jpg" alt="“ma” için arama sonuçları"> | <img src="docs/images/settings-tr.jpg" alt="Ayarlar penceresi"> |
+
+<sub>Arayüzü Rampa'nın kendisi çizdi; arkadaki duvar kâğıdı temsilidir.</sub>
 
 ## Özellikler
 
@@ -100,6 +119,10 @@ cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+## Teşekkür
+
+Rampa, Anthropic'in yapay zekâ asistanı [Claude](https://claude.com/claude-code)'un yardımıyla geliştirildi.
 
 ## Lisans
 

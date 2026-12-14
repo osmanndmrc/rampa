@@ -1,10 +1,29 @@
-# Rampa
+<p align="center">
+  <img src="docs/images/hero-en.jpg" alt="Rampa on a laptop: a full-screen grid of apps and folders">
+</p>
 
-**English** | [Türkçe](README.tr.md)
+<p align="center">
+  <b>English</b> · <a href="README.tr.md">Türkçe</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-13%2B-1c2b78?logo=apple" alt="macOS 13 or later">
+  <img src="https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-1c2b78" alt="Universal: Apple Silicon and Intel">
+  <img src="https://img.shields.io/badge/Rust-100%25-f97427?logo=rust" alt="Written in Rust">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1c2b78" alt="MIT license"></a>
+</p>
+
+# Rampa
 
 Rampa brings back the classic Launchpad that macOS 26 Tahoe removed: a full-screen, blurred grid of your apps, with pages, folders and search. "Rampa" is Turkish for ramp.
 
 It is written entirely in Rust and talks to AppKit and Core Animation directly. There is no Swift, no Electron and no web view. The app is about 3 MB per architecture, and the disk image with both the Apple Silicon and the Intel build is 2.6 MB (version 0.1.0).
+
+| Folders | Search | Settings |
+|:---:|:---:|:---:|
+| <img src="docs/images/folder-en.jpg" alt="An open folder with twelve apps"> | <img src="docs/images/search-en.jpg" alt="Search results for “ma”"> | <img src="docs/images/settings-en.jpg" alt="The settings window"> |
+
+<sub>The interface is rendered by Rampa itself, shown on an illustrative wallpaper.</sub>
 
 ## Features
 
@@ -100,6 +119,10 @@ cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+## Credits
+
+Rampa was developed with the help of [Claude](https://claude.com/claude-code), Anthropic's AI assistant.
 
 ## License
 
