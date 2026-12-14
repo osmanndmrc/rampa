@@ -21,7 +21,7 @@ use objc2_foundation::{
 
 use crate::i18n::Text;
 use crate::settings::{COLUMNS, ICON_SIZE, ROWS, Settings};
-use crate::{hotkey, login_item};
+use crate::{hotkey, login_item, migrate};
 
 const TRACKPAD_SETTINGS: &str = "x-apple.systempreferences:com.apple.Trackpad-Settings.extension";
 const ESCAPE_KEY_CODE: u16 = 53;
@@ -46,11 +46,13 @@ pub struct Ivars {
     on_event: Box<dyn Fn(Event)>,
 }
 
+#[derive(Clone, Copy)]
 pub enum Event {
     Changed(Settings),
     RecordingStarted,
     RecordingStopped,
     SortByName,
+    ImportLaunchpad,
 }
 
 struct Slider {
@@ -99,7 +101,12 @@ define_class!(
 
         #[unsafe(method(sortByName:))]
         fn sort_by_name(&self, _sender: &NSObject) {
-            self.confirm_sorting();
+            self.confirm(Text::SortQuestion, Text::Sort, Event::SortByName);
+        }
+
+        #[unsafe(method(importLaunchpad:))]
+        fn import_launchpad(&self, _sender: &NSObject) {
+            self.confirm(Text::ImportQuestion, Text::Import, Event::ImportLaunchpad);
         }
 
         #[unsafe(method(openAtLogin:))]
@@ -148,7 +155,7 @@ impl SettingsWindow {
             NSButton::checkboxWithTitle_target_action(&Text::OpenAtLogin.get(), None, None, mtm)
         };
         // SAFETY: as above.
-        let (pinch, trackpad, sort) = unsafe {
+        let (pinch, trackpad, sort, import) = unsafe {
             (
                 NSButton::checkboxWithTitle_target_action(&Text::Pinch.get(), None, None, mtm),
                 NSButton::buttonWithTitle_target_action(
@@ -158,8 +165,15 @@ impl SettingsWindow {
                     mtm,
                 ),
                 NSButton::buttonWithTitle_target_action(&Text::SortByName.get(), None, None, mtm),
+                NSButton::buttonWithTitle_target_action(
+                    &Text::ImportLaunchpad.get(),
+                    None,
+                    None,
+                    mtm,
+                ),
             )
         };
+        import.setEnabled(migrate::is_available());
         open_at_login.setEnabled(login_item::is_available());
         // SAFETY: as above.
         let (shortcut, reset) = unsafe {
@@ -195,6 +209,7 @@ impl SettingsWindow {
                 as_view(&pinch),
                 as_view(&trackpad),
                 as_view(&sort),
+                as_view(&import),
                 as_view(&reset),
             ]),
             mtm,
@@ -245,6 +260,7 @@ impl SettingsWindow {
         for (button, action) in [
             (&reset, sel!(reset:)),
             (&sort, sel!(sortByName:)),
+            (&import, sel!(importLaunchpad:)),
             (&trackpad, sel!(openTrackpadSettings:)),
             (&ivars.shortcut, sel!(record:)),
             (&ivars.open_at_login, sel!(openAtLogin:)),
@@ -275,18 +291,27 @@ impl SettingsWindow {
         window.makeKeyAndOrderFront(None);
     }
 
-    fn confirm_sorting(&self) {
+    /// Tells the user that something did not work out.
+    pub fn show_notice(&self, message: Text) {
         let alert = NSAlert::new(self.mtm());
-        alert.setMessageText(&Text::SortQuestion.get());
-        alert.setInformativeText(&Text::SortDetail.get());
-        alert.addButtonWithTitle(&Text::Sort.get());
+        alert.setMessageText(&message.get());
+        alert.addButtonWithTitle(&Text::Ok.get());
+        alert.beginSheetModalForWindow_completionHandler(&self.ivars().window, None);
+    }
+
+    /// Sends the event if the user agrees to lose the current arrangement.
+    fn confirm(&self, question: Text, action: Text, event: Event) {
+        let alert = NSAlert::new(self.mtm());
+        alert.setMessageText(&question.get());
+        alert.setInformativeText(&Text::ArrangementLost.get());
+        alert.addButtonWithTitle(&action.get());
         alert.addButtonWithTitle(&Text::Cancel.get());
         let this = Weak::from(self);
         let answered = RcBlock::new(move |answer: NSModalResponse| {
             if answer == NSAlertFirstButtonReturn
                 && let Some(this) = this.load()
             {
-                (this.ivars().on_event)(Event::SortByName);
+                (this.ivars().on_event)(event);
             }
         });
         alert.beginSheetModalForWindow_completionHandler(&self.ivars().window, Some(&answered));

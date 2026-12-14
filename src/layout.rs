@@ -47,6 +47,11 @@ impl Layout {
         storage::load(FILE)
     }
 
+    /// False until the user has an arrangement of their own.
+    pub fn is_saved() -> bool {
+        storage::exists(FILE)
+    }
+
     pub fn save(&self) {
         storage::save(FILE, self);
     }

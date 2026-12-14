@@ -51,7 +51,7 @@
 - [ ] Sistem ikon görünümü (açık/koyu/renkli) değişince önbelleği yenileme
 
 ## Faz 8 — Eski Launchpad'den geçiş
-- [ ] SQLite veritabanını salt okunur açıp sayfa ve klasörleri içe aktarma
+- [x] SQLite veritabanını salt okunur açıp sayfa ve klasörleri içe aktarma
 
 ## Faz 9 — Yayın
 - [ ] VoiceOver erişilebilirliği

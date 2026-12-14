@@ -213,6 +213,18 @@ impl GridView {
         self.relayout();
     }
 
+    /// Replaces the user's arrangement.
+    pub fn set_layout(&self, layout: Layout) {
+        self.stop_editing();
+        {
+            let mut state = self.ivars().state.borrow_mut();
+            state.layout = layout;
+            state.layout.save();
+            state.sections = state.layout.arrange(&state.keys).sections;
+        }
+        self.relayout();
+    }
+
     /// Shows only matching apps. An empty query shows all of them.
     pub fn set_query(&self, query: &str) {
         let query = query.trim();

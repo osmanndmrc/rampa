@@ -19,6 +19,11 @@ pub fn load<T: Default + DeserializeOwned>(name: &str) -> T {
     }
 }
 
+/// An unreadable folder counts as existing, so that nothing gets replaced.
+pub fn exists(name: &str) -> bool {
+    path(name).is_ok_and(|path| path.try_exists().unwrap_or(true))
+}
+
 pub fn save(name: &str, value: &impl Serialize) {
     if let Err(err) = path(name).and_then(|path| write(&path, value)) {
         log::error!("cannot save {name}: {err:#}");

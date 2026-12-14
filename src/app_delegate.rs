@@ -17,7 +17,10 @@ use objc2_quartz_core::CATransaction;
 use crate::catalog;
 use crate::gesture::{Pinch, PinchMonitor};
 use crate::hotkey::Registration;
+use crate::i18n::Text;
+use crate::layout::Layout;
 use crate::login_item;
+use crate::migrate;
 use crate::settings::Settings;
 use crate::settings_window::{Event, SettingsWindow};
 use crate::window::OverlayWindow;
@@ -59,6 +62,8 @@ define_class!(
     unsafe impl NSApplicationDelegate for AppDelegate {
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn did_finish_launching(&self, _notification: &NSNotification) {
+            // The grid loads its layout as soon as the window is created.
+            import_on_first_launch();
             // Started in the background, Rampa only waits for its shortcut.
             if !login_item::launched_at_login() {
                 self.window().present();
@@ -146,11 +151,27 @@ impl AppDelegate {
                     grid.reset_layout();
                 }
             }
+            Event::ImportLaunchpad => self.import_launchpad(),
             // Otherwise pressing the current shortcut would close the window
             // instead of being recorded.
             Event::RecordingStarted => self.hotkey().set(None),
             Event::RecordingStopped => {
                 self.hotkey().set(Some(self.ivars().settings.get().hotkey));
+            }
+        }
+    }
+
+    fn import_launchpad(&self) {
+        match migrate::import() {
+            Ok(Some(layout)) => {
+                if let Some(grid) = self.window().grid() {
+                    grid.set_layout(layout);
+                }
+            }
+            Ok(None) => self.settings_window().show_notice(Text::ImportEmpty),
+            Err(err) => {
+                log::error!("cannot import from Launchpad: {err:#}");
+                self.settings_window().show_notice(Text::ImportFailed);
             }
         }
     }
@@ -234,6 +255,19 @@ impl AppDelegate {
         self.ivars()
             .window
             .get_or_init(|| OverlayWindow::new(self.mtm(), self.ivars().settings.get()))
+    }
+}
+
+/// Nobody asked for this import, so problems are only logged. The settings
+/// window offers it again.
+fn import_on_first_launch() {
+    if Layout::is_saved() {
+        return;
+    }
+    match migrate::import() {
+        Ok(Some(layout)) => layout.save(),
+        Ok(None) => {}
+        Err(err) => log::warn!("cannot import from Launchpad: {err:#}"),
     }
 }
 
