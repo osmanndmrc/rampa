@@ -24,7 +24,7 @@ use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 
 use crate::app_delegate::AppDelegate;
 
-const BUNDLE_ID: &str = "dev.alperen.rampa";
+const BUNDLE_ID: &str = "dev.papership.rampa";
 
 fn main() -> anyhow::Result<()> {
     if let Err(err) = oslog::OsLogger::new(BUNDLE_ID)

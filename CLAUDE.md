@@ -41,7 +41,7 @@ rampa/
 ├── README.md
 ├── LICENSE                  # MIT
 ├── assets/
-│   ├── Info.plist           # LSUIElement=true, CFBundleIdentifier=dev.alperen.rampa
+│   ├── Info.plist           # LSUIElement=true, CFBundleIdentifier=dev.papership.rampa
 │   └── AppIcon.icns
 ├── scripts/
 │   ├── bundle.sh            # target/ → Rampa.app

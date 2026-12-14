@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>dev.alperen.rampa</string>
+    <string>dev.papership.rampa</string>
     <key>CFBundleName</key>
     <string>Rampa</string>
     <key>CFBundleDisplayName</key>
