@@ -30,10 +30,10 @@
 - [x] TR + EN metinler
 
 ## Faz 5 — Global kısayol
-- [ ] `global-hotkey` ile aç/kapa; kısayolu ayarlardan değiştirme
-- [ ] Girişte başlatma
-- [ ] Kısayoldan görünür pencereye süreyi ölçme (< 150 ms)
-- [ ] Açılış/kapanış animasyonu ("Hareketi Azalt" ayarına uyarak)
+- [x] `global-hotkey` ile aç/kapa; kısayolu ayarlardan değiştirme
+- [x] Girişte başlatma
+- [x] Kısayoldan görünür pencereye süreyi ölçme (< 150 ms)
+- [x] Açılış/kapanış animasyonu ("Hareketi Azalt" ayarına uyarak)
 
 ## Faz 6 — Düzen ve klasörler
 - [ ] `layout.json`: sayfalar, klasörler, atomik yazma, bozuk dosyada varsayılana dönme

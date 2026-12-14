@@ -1,21 +1,29 @@
 //! The settings window. It floats above the grid, which previews each change.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::ptr::{self, NonNull};
 
-use objc2::rc::Retained;
-use objc2::runtime::NSObject;
+use block2::RcBlock;
+
+use objc2::rc::{Retained, Weak};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSBackingStoreType, NSButton, NSControlStateValueOff, NSControlStateValueOn, NSGridView,
-    NSLayoutAttribute, NSPopUpMenuWindowLevel, NSSlider, NSStackView, NSTextField,
-    NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowCollectionBehavior,
-    NSWindowStyleMask,
+    NSBackingStoreType, NSBeep, NSButton, NSControlStateValue, NSControlStateValueOff,
+    NSControlStateValueOn, NSEvent, NSEventMask, NSGridView, NSLayoutAttribute,
+    NSPopUpMenuWindowLevel, NSSlider, NSStackView, NSTextField, NSUserInterfaceLayoutOrientation,
+    NSView, NSWindow, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask,
 };
-use objc2_foundation::{NSArray, NSEdgeInsets, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{
+    NSArray, NSEdgeInsets, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string,
+};
 
 use crate::i18n::Text;
 use crate::settings::{COLUMNS, ICON_SIZE, ROWS, Settings};
+use crate::{hotkey, login_item};
 
+const ESCAPE_KEY_CODE: u16 = 53;
+const SHORTCUT_WIDTH: f64 = 150.0;
 const SLIDER_WIDTH: f64 = 220.0;
 const PADDING: f64 = 20.0;
 /// Distance from the screen's top right corner.
@@ -27,8 +35,18 @@ pub struct Ivars {
     rows: Slider,
     icon_size: Slider,
     show_names: Retained<NSButton>,
+    shortcut: Retained<NSButton>,
+    open_at_login: Retained<NSButton>,
     current: Cell<Settings>,
-    on_change: Box<dyn Fn(Settings)>,
+    /// Present while the next key press becomes the shortcut.
+    recorder: RefCell<Option<Retained<AnyObject>>>,
+    on_event: Box<dyn Fn(Event)>,
+}
+
+pub enum Event {
+    Changed(Settings),
+    RecordingStarted,
+    RecordingStopped,
 }
 
 struct Slider {
@@ -54,7 +72,41 @@ define_class!(
 
         #[unsafe(method(reset:))]
         fn reset(&self, _sender: &NSObject) {
+            self.stop_recording();
             self.update(Settings::default());
+        }
+
+        #[unsafe(method(record:))]
+        fn record(&self, _sender: &NSObject) {
+            if self.ivars().recorder.borrow().is_some() {
+                self.stop_recording();
+            } else {
+                self.start_recording();
+            }
+        }
+
+        #[unsafe(method(openAtLogin:))]
+        fn open_at_login(&self, _sender: &NSObject) {
+            let wanted = self.ivars().open_at_login.state() == NSControlStateValueOn;
+            login_item::set_enabled(wanted);
+            self.show_login_item();
+        }
+    }
+
+    // SAFETY: NSObjectProtocol has no safety requirements.
+    unsafe impl NSObjectProtocol for SettingsWindow {}
+
+    // SAFETY: the method signatures match NSWindowDelegate.
+    unsafe impl NSWindowDelegate for SettingsWindow {
+        #[unsafe(method(windowDidResignKey:))]
+        fn did_resign_key(&self, _notification: &NSNotification) {
+            self.stop_recording();
+        }
+
+        // The login item can also be changed in System Settings.
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn did_become_key(&self, _notification: &NSNotification) {
+            self.show_login_item();
         }
     }
 );
@@ -63,7 +115,7 @@ impl SettingsWindow {
     pub fn new(
         mtm: MainThreadMarker,
         settings: Settings,
-        on_change: impl Fn(Settings) + 'static,
+        on_event: impl Fn(Event) + 'static,
     ) -> Retained<Self> {
         let window = new_window(mtm);
         let icon_range = usize::from(*ICON_SIZE.start())..=usize::from(*ICON_SIZE.end());
@@ -75,14 +127,30 @@ impl SettingsWindow {
             NSButton::checkboxWithTitle_target_action(&Text::ShowNames.get(), None, None, mtm)
         };
         // SAFETY: as above.
-        let reset =
-            unsafe { NSButton::buttonWithTitle_target_action(&Text::Reset.get(), None, None, mtm) };
+        let open_at_login = unsafe {
+            NSButton::checkboxWithTitle_target_action(&Text::OpenAtLogin.get(), None, None, mtm)
+        };
+        open_at_login.setEnabled(login_item::is_available());
+        // SAFETY: as above.
+        let (shortcut, reset) = unsafe {
+            (
+                NSButton::buttonWithTitle_target_action(ns_string!(""), None, None, mtm),
+                NSButton::buttonWithTitle_target_action(&Text::Reset.get(), None, None, mtm),
+            )
+        };
+        // A fixed width keeps the window still while recording.
+        shortcut
+            .widthAnchor()
+            .constraintEqualToConstant(SHORTCUT_WIDTH)
+            .setActive(true);
+        let shortcut_title = NSTextField::labelWithString(&Text::Shortcut.get(), mtm);
 
         let grid = NSGridView::gridViewWithViews(
             &NSArray::from_retained_slice(&[
                 columns.row(mtm, Text::Columns),
                 rows.row(mtm, Text::Rows),
                 icon_size.row(mtm, Text::IconSize),
+                NSArray::from_slice(&[as_view(&shortcut_title), as_view(&shortcut)]),
             ]),
             mtm,
         );
@@ -90,7 +158,12 @@ impl SettingsWindow {
         grid.setColumnSpacing(12.0);
 
         let stack = NSStackView::stackViewWithViews(
-            &NSArray::from_slice(&[&**grid, as_view(&show_names), as_view(&reset)]),
+            &NSArray::from_slice(&[
+                &**grid,
+                as_view(&show_names),
+                as_view(&open_at_login),
+                as_view(&reset),
+            ]),
             mtm,
         );
         stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
@@ -111,8 +184,11 @@ impl SettingsWindow {
             rows,
             icon_size,
             show_names,
+            shortcut,
+            open_at_login,
             current: Cell::new(settings),
-            on_change: Box::new(on_change),
+            recorder: RefCell::new(None),
+            on_event: Box::new(on_event),
         });
         // SAFETY: NSObject's `init` has this signature.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -131,11 +207,21 @@ impl SettingsWindow {
                 control.setAction(Some(sel!(changed:)));
             }
         }
-        // SAFETY: as above, for `reset:`.
-        unsafe {
-            reset.setTarget(Some(&this));
-            reset.setAction(Some(sel!(reset:)));
+        for (button, action) in [
+            (&reset, sel!(reset:)),
+            (&ivars.shortcut, sel!(record:)),
+            (&ivars.open_at_login, sel!(openAtLogin:)),
+        ] {
+            // SAFETY: as above, for these actions.
+            unsafe {
+                button.setTarget(Some(&this));
+                button.setAction(Some(action));
+            }
         }
+        ivars
+            .window
+            .setDelegate(Some(ProtocolObject::from_ref(&*this)));
+        this.show_login_item();
         this.show_values(settings);
         this
     }
@@ -152,10 +238,63 @@ impl SettingsWindow {
         window.makeKeyAndOrderFront(None);
     }
 
+    fn start_recording(&self) {
+        let this = Weak::from(self);
+        let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            if let Some(this) = this.load() {
+                // SAFETY: AppKit passes a valid event for the block's duration.
+                this.recorded(unsafe { event.as_ref() });
+            }
+            // Nothing else should react to keys pressed while recording.
+            ptr::null_mut()
+        });
+        // SAFETY: returning null is allowed and swallows the event.
+        let monitor = unsafe {
+            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &handler)
+        };
+        if monitor.is_none() {
+            log::error!("cannot watch the keyboard to record a shortcut");
+            return;
+        }
+        self.ivars().recorder.replace(monitor);
+        self.ivars().shortcut.setTitle(&Text::PressKeys.get());
+        (self.ivars().on_event)(Event::RecordingStarted);
+    }
+
+    fn recorded(&self, event: &NSEvent) {
+        if let Some(hotkey) = hotkey::from_event(event) {
+            self.stop_recording();
+            self.update(Settings {
+                hotkey,
+                ..self.ivars().current.get()
+            });
+        } else if event.keyCode() == ESCAPE_KEY_CODE {
+            self.stop_recording();
+        } else {
+            // Not usable as a global shortcut; keep waiting for another one.
+            NSBeep();
+        }
+    }
+
+    fn stop_recording(&self) {
+        let Some(monitor) = self.ivars().recorder.take() else {
+            return;
+        };
+        // SAFETY: the object came from `addLocalMonitorForEvents…`.
+        unsafe { NSEvent::removeMonitor(&monitor) };
+        self.show_values(self.ivars().current.get());
+        (self.ivars().on_event)(Event::RecordingStopped);
+    }
+
+    fn show_login_item(&self) {
+        let state = checkbox_state(login_item::is_enabled());
+        self.ivars().open_at_login.setState(state);
+    }
+
     fn update(&self, settings: Settings) {
         self.show_values(settings);
         if self.ivars().current.replace(settings) != settings {
-            (self.ivars().on_change)(settings);
+            (self.ivars().on_event)(Event::Changed(settings));
         }
     }
 
@@ -166,6 +305,7 @@ impl SettingsWindow {
             rows: ivars.rows.get(),
             icon_size: u8::try_from(ivars.icon_size.get()).unwrap_or(*ICON_SIZE.end()),
             show_names: ivars.show_names.state() == NSControlStateValueOn,
+            hotkey: ivars.current.get().hotkey,
         }
     }
 
@@ -174,11 +314,14 @@ impl SettingsWindow {
         ivars.columns.set(settings.columns);
         ivars.rows.set(settings.rows);
         ivars.icon_size.set(usize::from(settings.icon_size));
-        ivars.show_names.setState(if settings.show_names {
-            NSControlStateValueOn
-        } else {
-            NSControlStateValueOff
-        });
+        ivars
+            .show_names
+            .setState(checkbox_state(settings.show_names));
+        // While recording, the button shows the prompt instead.
+        if ivars.recorder.borrow().is_none() {
+            let shortcut = hotkey::describe(settings.hotkey);
+            ivars.shortcut.setTitle(&NSString::from_str(&shortcut));
+        }
     }
 }
 
@@ -233,6 +376,14 @@ impl Slider {
         self.control.setDoubleValue(value as f64);
         let text = format!("{value}{}", self.unit);
         self.value.setStringValue(&NSString::from_str(&text));
+    }
+}
+
+fn checkbox_state(on: bool) -> NSControlStateValue {
+    if on {
+        NSControlStateValueOn
+    } else {
+        NSControlStateValueOff
     }
 }
 

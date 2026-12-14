@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSColor, NSEvent, NSEventPhase, NSView};
-use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, ns_string};
 use objc2_quartz_core::{
-    CALayer, CAMediaTimingFunction, CATextLayer, CATransaction, kCAAlignmentCenter,
-    kCAMediaTimingFunctionEaseOut,
+    CABasicAnimation, CALayer, CAMediaTiming, CAMediaTimingFunction, CATextLayer, CATransaction,
+    kCAAlignmentCenter, kCAMediaTimingFunctionEaseOut,
 };
 
 use crate::catalog::{App, Icon};
@@ -34,6 +34,8 @@ const TURN_SECONDS: f64 = 0.35;
 const WHEEL_PAUSE: Duration = Duration::from_millis(250);
 
 pub struct Ivars {
+    /// Contains all other layers, so that they can zoom together.
+    stage: Retained<CALayer>,
     /// Holds every page side by side and moves as a whole.
     pages: Retained<CALayer>,
     dots: Retained<CALayer>,
@@ -101,6 +103,7 @@ define_class!(
 impl GridView {
     pub fn new(mtm: MainThreadMarker, frame: NSRect, settings: Settings) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
+            stage: CALayer::new(),
             pages: CALayer::new(),
             dots: CALayer::new(),
             selection: selection_layer(),
@@ -122,10 +125,12 @@ impl GridView {
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
 
         let root = CALayer::new();
-        root.addSublayer(&this.ivars().pages);
-        root.addSublayer(&this.ivars().dots);
-        root.addSublayer(&this.ivars().no_results);
-        this.ivars().pages.addSublayer(&this.ivars().selection);
+        let ivars = this.ivars();
+        root.addSublayer(&ivars.stage);
+        ivars.stage.addSublayer(&ivars.pages);
+        ivars.stage.addSublayer(&ivars.dots);
+        ivars.stage.addSublayer(&ivars.no_results);
+        ivars.pages.addSublayer(&ivars.selection);
         // Setting the layer first makes this a layer-hosting view.
         this.setLayer(Some(&root));
         this.setWantsLayer(true);
@@ -150,6 +155,20 @@ impl GridView {
             state.filter();
         });
         self.relayout();
+    }
+
+    /// Plays a zoom around the centre. The icons end up at their normal size.
+    pub fn zoom(&self, from: f64, to: f64, seconds: f64) {
+        let zoom = CABasicAnimation::animationWithKeyPath(Some(ns_string!("transform.scale")));
+        // SAFETY: the scale is animated with numbers.
+        unsafe {
+            zoom.setFromValue(Some(&NSNumber::new_f64(from)));
+            zoom.setToValue(Some(&NSNumber::new_f64(to)));
+        }
+        zoom.setDuration(seconds);
+        self.ivars()
+            .stage
+            .addAnimation_forKey(&zoom, Some(ns_string!("zoom")));
     }
 
     pub fn set_settings(&self, settings: Settings) {
@@ -219,6 +238,7 @@ impl GridView {
             let mut guard = self.ivars().state.borrow_mut();
             let state = &mut *guard;
             state.metrics = Metrics::new(self.bounds().size, &state.settings);
+            self.ivars().stage.setFrame(self.bounds());
             let pages = state.metrics.page_count(state.shown.len());
             state.pager.resize(pages, state.metrics.size.width);
             for item in &state.items {

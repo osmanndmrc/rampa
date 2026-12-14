@@ -225,6 +225,7 @@ mod tests {
                         rows,
                         icon_size,
                         show_names,
+                        ..Settings::default()
                     };
                     assert!(settings::COLUMNS.contains(&columns));
                     let m = Metrics::new(NSSize::new(w, h), &settings);

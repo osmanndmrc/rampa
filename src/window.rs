@@ -1,17 +1,21 @@
 //! The full-screen, borderless, blurred overlay window.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
+use std::ptr::NonNull;
+
+use block2::{DynBlock, RcBlock};
 
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSApplication,
-    NSAutoresizingMaskOptions, NSBackingStoreType, NSButton, NSColor, NSControl, NSControlSize,
-    NSControlTextEditingDelegate, NSEvent, NSFocusRingType, NSImage, NSPopUpMenuWindowLevel,
-    NSScreen, NSSearchField, NSSearchFieldDelegate, NSTextFieldDelegate, NSTextView,
-    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
-    NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance, NSAppearanceCustomization,
+    NSAppearanceNameDarkAqua, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType,
+    NSButton, NSColor, NSControl, NSControlSize, NSControlTextEditingDelegate, NSEvent,
+    NSFocusRingType, NSImage, NSPopUpMenuWindowLevel, NSScreen, NSSearchField,
+    NSSearchFieldDelegate, NSTextFieldDelegate, NSTextView, NSVisualEffectBlendingMode,
+    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
+    NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{NSNotification, NSPoint, NSRect, NSSize, ns_string};
 
@@ -23,10 +27,20 @@ const ESCAPE_KEY_CODE: u16 = 53;
 const SEARCH_SIZE: NSSize = NSSize::new(280.0, 30.0);
 /// Clears the camera housing on notched displays.
 const SEARCH_TOP: f64 = 42.0;
+const FADE_IN: f64 = 0.18;
+const FADE_OUT: f64 = 0.14;
+/// Scale at which the icons start to appear and finish disappearing.
+const ZOOMED: f64 = 1.08;
 const BUTTON_SIDE: f64 = 30.0;
 const BUTTON_RIGHT: f64 = 42.0;
 
 pub struct Ivars {
+    content: OnceCell<Content>,
+    /// Set while the overlay fades out.
+    closing: Cell<bool>,
+}
+
+struct Content {
     grid: Retained<GridView>,
     search: Retained<NSSearchField>,
 }
@@ -37,7 +51,7 @@ define_class!(
     #[unsafe(super(NSWindow))]
     #[thread_kind = MainThreadOnly]
     #[name = "RampaOverlayWindow"]
-    #[ivars = OnceCell<Ivars>]
+    #[ivars = Ivars]
     pub struct OverlayWindow;
 
     impl OverlayWindow {
@@ -85,7 +99,7 @@ impl OverlayWindow {
         // SAFETY: this is NSWindow's designated initializer with matching types.
         let window: Retained<Self> = unsafe {
             msg_send![
-                super(Self::alloc(mtm).set_ivars(OnceCell::new())),
+                super(Self::alloc(mtm).set_ivars(Ivars { content: OnceCell::new(), closing: Cell::new(false) })),
                 initWithContentRect: frame,
                 styleMask: NSWindowStyleMask::Borderless,
                 backing: NSBackingStoreType::Buffered,
@@ -132,23 +146,30 @@ impl OverlayWindow {
         if let Some(button) = settings_button(mtm, frame.size) {
             blur.addSubview(&button);
         }
-        window.ivars().get_or_init(|| Ivars { grid, search });
+        window
+            .ivars()
+            .content
+            .get_or_init(|| Content { grid, search });
         window
     }
 
     pub fn grid(&self) -> Option<&Retained<GridView>> {
-        self.ivars().get().map(|ivars| &ivars.grid)
+        self.content().map(|content| &content.grid)
+    }
+
+    fn content(&self) -> Option<&Content> {
+        self.ivars().content.get()
     }
 
     /// Passes the text of the search field to the grid.
     fn sync_query(&self) {
-        if let Some(Ivars { grid, search }) = self.ivars().get() {
+        if let Some(Content { grid, search }) = self.content() {
             grid.set_query(&search.stringValue().to_string());
         }
     }
 
     fn clear_search(&self) {
-        if let Some(Ivars { search, .. }) = self.ivars().get() {
+        if let Some(Content { search, .. }) = self.content() {
             search.setStringValue(ns_string!(""));
             self.sync_query();
         }
@@ -157,7 +178,7 @@ impl OverlayWindow {
     /// Keys typed into the search field also drive the grid. Returns whether
     /// the key was used.
     fn handle_command(&self, command: Sel) -> bool {
-        let Some(Ivars { grid, search }) = self.ivars().get() else {
+        let Some(Content { grid, search }) = self.content() else {
             return false;
         };
         if command == sel!(moveLeft:) {
@@ -193,27 +214,70 @@ impl OverlayWindow {
             log::warn!("no screen available, not showing the overlay");
             return;
         };
+        let appearing = !self.isVisible();
+        self.ivars().closing.set(false);
         self.setFrame_display(screen.frame(), true);
+        if appearing {
+            self.setAlphaValue(0.0);
+        }
         self.makeKeyAndOrderFront(None);
-        if let Some(Ivars { search, .. }) = self.ivars().get() {
+        if let Some(Content { search, .. }) = self.content() {
             self.makeFirstResponder(Some(search));
+        }
+        self.fade(1.0, FADE_IN, None);
+        if appearing {
+            self.zoom(ZOOMED, 1.0, FADE_IN);
         }
         // `activate()` needs macOS 14 and Rampa supports 13.
         #[allow(deprecated)]
         NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
     }
 
-    /// Hides the overlay and gives focus back to the previous app.
+    pub fn is_presented(&self) -> bool {
+        self.isVisible() && !self.ivars().closing.get()
+    }
+
+    /// Fades the overlay out and gives focus back to the previous app.
     pub fn dismiss(&self) {
-        if self.isVisible() {
-            let app = NSApplication::sharedApplication(self.mtm());
-            // Includes the settings window, which would otherwise come back
-            // together with the overlay.
-            for window in app.windows() {
+        if !self.is_presented() {
+            return;
+        }
+        self.ivars().closing.set(true);
+        // The settings window would otherwise come back with the overlay.
+        for window in NSApplication::sharedApplication(self.mtm()).windows() {
+            if *window != **self {
                 window.orderOut(None);
             }
-            app.hide(None);
-            self.clear_search();
+        }
+        let this = self.retain();
+        let finished = RcBlock::new(move || {
+            // The overlay may have been shown again during the fade.
+            if this.ivars().closing.replace(false) {
+                this.orderOut(None);
+                NSApplication::sharedApplication(this.mtm()).hide(None);
+                this.clear_search();
+            }
+        });
+        self.fade(0.0, FADE_OUT, Some(&finished));
+        self.zoom(1.0, ZOOMED, FADE_OUT);
+    }
+
+    fn fade(&self, alpha: f64, seconds: f64, finished: Option<&DynBlock<dyn Fn()>>) {
+        let changes = RcBlock::new(|context: NonNull<NSAnimationContext>| {
+            // SAFETY: AppKit passes a valid context for the block's duration.
+            unsafe { context.as_ref() }.setDuration(seconds);
+            self.animator().setAlphaValue(alpha);
+        });
+        NSAnimationContext::runAnimationGroup_completionHandler(&changes, finished);
+    }
+
+    /// Skipped when the user asked the system for less motion.
+    fn zoom(&self, from: f64, to: f64, seconds: f64) {
+        let workspace = NSWorkspace::sharedWorkspace();
+        if let Some(grid) = self.grid()
+            && !workspace.accessibilityDisplayShouldReduceMotion()
+        {
+            grid.zoom(from, to, seconds);
         }
     }
 }

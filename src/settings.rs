@@ -6,7 +6,10 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use serde::{Deserialize, Serialize};
+use global_hotkey::hotkey::HotKey;
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::hotkey;
 
 pub const COLUMNS: RangeInclusive<usize> = 4..=12;
 pub const ROWS: RangeInclusive<usize> = 3..=8;
@@ -20,6 +23,8 @@ pub struct Settings {
     pub rows: usize,
     pub icon_size: u8,
     pub show_names: bool,
+    #[serde(deserialize_with = "hotkey_or_default")]
+    pub hotkey: HotKey,
 }
 
 impl Default for Settings {
@@ -29,6 +34,7 @@ impl Default for Settings {
             rows: 5,
             icon_size: 80,
             show_names: true,
+            hotkey: hotkey::default_hotkey(),
         }
     }
 }
@@ -74,9 +80,18 @@ impl Settings {
             columns: self.columns.clamp(*COLUMNS.start(), *COLUMNS.end()),
             rows: self.rows.clamp(*ROWS.start(), *ROWS.end()),
             icon_size: self.icon_size.clamp(*ICON_SIZE.start(), *ICON_SIZE.end()),
-            show_names: self.show_names,
+            ..self
         }
     }
+}
+
+/// A mistyped shortcut must not discard the other settings.
+fn hotkey_or_default<'de, D: Deserializer<'de>>(deserializer: D) -> Result<HotKey, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    Ok(text.parse().unwrap_or_else(|err| {
+        log::warn!("ignoring the saved shortcut: {err}");
+        hotkey::default_hotkey()
+    }))
 }
 
 fn path() -> anyhow::Result<PathBuf> {
@@ -97,6 +112,7 @@ mod tests {
         let path = file("round-trip");
         let settings = Settings {
             columns: 9,
+            hotkey: "alt+Space".parse().unwrap(),
             show_names: false,
             ..Settings::default()
         };
@@ -117,5 +133,13 @@ mod tests {
         let settings = parsed.clamped();
         assert_eq!((settings.columns, settings.rows), (4, 8));
         assert_eq!(settings.icon_size, 80);
+    }
+
+    #[test]
+    fn bad_shortcut_keeps_the_rest() {
+        let json = r#"{"columns": 9, "hotkey": "nonsense+"}"#;
+        let settings: Settings = serde_json::from_str(json).unwrap();
+        assert_eq!(settings.columns, 9);
+        assert_eq!(settings.hotkey, hotkey::default_hotkey());
     }
 }

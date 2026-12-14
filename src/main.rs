@@ -3,8 +3,10 @@
 mod app_delegate;
 mod catalog;
 mod grid;
+mod hotkey;
 mod i18n;
 mod launch;
+mod login_item;
 mod menu;
 mod search;
 mod settings;
