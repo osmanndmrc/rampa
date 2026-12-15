@@ -23,6 +23,8 @@ pub struct Settings {
     pub show_names: bool,
     /// Open with a pinch of three or more fingers and close with the opposite gesture.
     pub pinch: bool,
+    /// Look for a new version once a day.
+    pub check_updates: bool,
     #[serde(deserialize_with = "hotkey_or_default")]
     pub hotkey: HotKey,
 }
@@ -35,6 +37,7 @@ impl Default for Settings {
             icon_size: 80,
             show_names: true,
             pinch: true,
+            check_updates: true,
             hotkey: hotkey::default_hotkey(),
         }
     }

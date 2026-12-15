@@ -9,6 +9,7 @@ description = "A native Rust replacement for the classic macOS Launchpad"
 anyhow = "1"
 block2 = "0.6"
 dispatch2 = "0.3"
+libc = "0.2"
 log = "0.4"
 notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 nucleo-matcher = "0.3"
@@ -19,6 +20,7 @@ objc2-core-graphics = "0.3"
 objc2-foundation = { version = "0.3", features = ["objc2-core-services"] }
 objc2-io-kit = { version = "0.3", default-features = false, features = ["std", "dispatch2", "libc"] }
 objc2-quartz-core = "0.3"
+objc2-security = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 oslog = { version = "0.2", default-features = false, features = ["logger"] }

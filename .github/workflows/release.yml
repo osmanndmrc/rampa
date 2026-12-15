@@ -1,6 +1,8 @@
 # Pushing a tag such as v0.2.0 builds a disk image and publishes a release.
 #
-# Without secrets the app is signed ad hoc. To sign it with a Developer ID, set
+# UPDATE_KEY is required: the private key that signs updates, see scripts/feed.sh.
+#
+# Without further secrets the app is signed ad hoc. To sign it with a Developer ID, set
 #   MACOS_CERTIFICATE            the certificate and its key, a base64 .p12 file
 #   MACOS_CERTIFICATE_PASSWORD   the password of that file
 # and to notarize it as well, an App Store Connect API key:
@@ -91,6 +93,19 @@ jobs:
           cd target/release
           shasum -a 256 "Rampa-$VERSION.dmg" | tee "Rampa-$VERSION.dmg.sha256"
 
+      - name: Sign the update
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          if [[ -z "$UPDATE_KEY" ]]; then
+            echo "::error::the UPDATE_KEY secret is missing, installed copies could not update"
+            exit 1
+          fi
+          export RAMPA_UPDATE_KEY="$RUNNER_TEMP/update-key.pem"
+          (umask 077; printf '%s\n' "$UPDATE_KEY" > "$RAMPA_UPDATE_KEY")
+          ./scripts/feed.sh
+          rm "$RAMPA_UPDATE_KEY"
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -104,4 +119,5 @@ jobs:
             options+=(--notes "This build is not notarized by Apple. The README explains how to open it the first time.")
           fi
           gh release create "$GITHUB_REF_NAME" "${options[@]}" \
-            "target/release/Rampa-$VERSION.dmg" "target/release/Rampa-$VERSION.dmg.sha256"
+            "target/release/Rampa-$VERSION.dmg" "target/release/Rampa-$VERSION.dmg.sha256" \
+            "target/release/Rampa-$VERSION.zip" target/release/latest.json

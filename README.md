@@ -36,6 +36,7 @@ It is written entirely in Rust and talks to AppKit and Core Animation directly. 
 - Notices installed and removed apps while it runs
 - Imports the pages and folders of the old Launchpad on first launch, or later from the settings, if its database is still on your Mac
 - Settings for columns, rows, icon size, app names and opening at login
+- Updates with one click, checked once a day and signed by the project
 - English and Turkish, following the language of your Mac
 
 ## Install
@@ -83,7 +84,8 @@ To keep the system's gesture instead, turn off the pinch in Rampa's settings.
 
 ## Privacy
 
-- Rampa contains no networking code: no analytics and no update check.
+- Rampa collects no analytics. Its only connection is the update check: once a day it downloads a small file from this repository's latest release to see whether there is a new version. It sends nothing about you, but GitHub sees your IP address, as with any download. Turn off **Check for updates once a day** in its settings to stop it.
+- An update is only installed when you click **Update**, and only if it carries this project's signature.
 - It needs no permissions, such as Accessibility or Input Monitoring.
 - macOS has no public API for a system-wide pinch, so Rampa reads the trackpad through Apple's private MultitouchSupport framework. It is used for this gesture only and not while the gesture is turned off. If Apple removes the framework, only the gesture stops working.
 
@@ -93,6 +95,7 @@ To keep the system's gesture instead, turn off the pinch in Rampa's settings.
 |---|---|
 | Pages and folders | `~/Library/Application Support/Rampa/layout.json` |
 | Settings | `~/Library/Application Support/Rampa/settings.json` |
+| Last update check | `~/Library/Application Support/Rampa/updates.json` |
 | Icon cache | `~/Library/Caches/Rampa/icons` |
 
 To uninstall, turn off **Open at login**, quit Rampa, and delete the app and these two `Rampa` folders.

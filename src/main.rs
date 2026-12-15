@@ -15,6 +15,7 @@ mod search;
 mod settings;
 mod settings_window;
 mod storage;
+mod update;
 mod window;
 
 use anyhow::Context;

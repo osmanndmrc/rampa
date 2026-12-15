@@ -36,6 +36,7 @@ Tamamen Rust ile yazıldı; AppKit ve Core Animation'ı doğrudan kullanır. Swi
 - Çalışırken yüklenen ve silinen uygulamaları fark etme
 - Veritabanı hâlâ Mac'indeyse eski Launchpad'deki sayfaları ve klasörleri ilk açılışta ya da sonradan ayarlardan içe aktarma
 - Sütun, satır, ikon boyutu, uygulama adları ve girişte başlatma ayarları
+- Günde bir kez denetlenen, projenin imzasını taşıyan tek tıkla güncelleme
 - Mac'inin diline göre Türkçe ya da İngilizce arayüz
 
 ## Kurulum
@@ -83,7 +84,8 @@ Sistemin hareketini kullanmayı sürdürmek istersen Rampa'nın ayarlarından k�
 
 ## Gizlilik
 
-- Rampa'da ağ kodu yoktur: kullanım verisi toplamaz, güncelleme denetlemez.
+- Rampa kullanım verisi toplamaz. Tek bağlantısı güncelleme denetimidir: günde bir kez, bu deponun son sürümünden küçük bir dosya indirip yeni sürüm olup olmadığına bakar. Seninle ilgili hiçbir şey göndermez, ama her indirmede olduğu gibi GitHub IP adresini görür. Durdurmak için ayarlardan **Günde bir kez güncelleme ara** seçeneğini kapat.
+- Güncelleme yalnızca **Güncelle**'ye bastığında ve yalnızca bu projenin imzasını taşıyorsa kurulur.
 - Erişilebilirlik ya da Giriş İzleme gibi hiçbir izne ihtiyaç duymaz.
 - macOS'te sistem genelinde kıstırmayı algılayan herkese açık bir API yoktur. Bu yüzden Rampa, trackpad'i Apple'ın özel MultitouchSupport framework'ü üzerinden okur. Framework yalnızca bu hareket için kullanılır, hareket kapalıyken trackpad okunmaz. Apple framework'ü kaldırırsa yalnızca bu hareket çalışmaz olur.
 
@@ -93,6 +95,7 @@ Sistemin hareketini kullanmayı sürdürmek istersen Rampa'nın ayarlarından k�
 |---|---|
 | Sayfalar ve klasörler | `~/Library/Application Support/Rampa/layout.json` |
 | Ayarlar | `~/Library/Application Support/Rampa/settings.json` |
+| Son güncelleme denetimi | `~/Library/Application Support/Rampa/updates.json` |
 | İkon önbelleği | `~/Library/Caches/Rampa/icons` |
 
 Kaldırmak için **Girişte başlat** seçeneğini kapat, Rampa'dan çık, uygulamayı ve bu iki `Rampa` klasörünü sil.

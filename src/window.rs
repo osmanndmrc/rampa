@@ -18,6 +18,7 @@ use objc2_app_kit::{
     NSVisualEffectView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string};
+use objc2_quartz_core::CALayer;
 
 use crate::grid::{Direction, GridView};
 use crate::i18n::Text;
@@ -33,6 +34,7 @@ const FADE_OUT: f64 = 0.14;
 const ZOOMED: f64 = 1.08;
 const BUTTON_SIDE: f64 = 30.0;
 const BUTTON_RIGHT: f64 = 42.0;
+const BADGE_SIDE: f64 = 9.0;
 
 pub struct Ivars {
     content: OnceCell<Content>,
@@ -45,6 +47,8 @@ struct Content {
     search: Retained<NSSearchField>,
     /// Editable name of the open folder.
     title: Retained<NSTextField>,
+    /// On the settings button; visible while there is an update.
+    badge: Retained<CALayer>,
 }
 
 define_class!(
@@ -168,19 +172,31 @@ impl OverlayWindow {
         // SAFETY: as above.
         unsafe { title.setDelegate(Some(ProtocolObject::from_ref(&*window))) };
         blur.addSubview(&title);
+        let badge = badge();
         if let Some(button) = settings_button(mtm, frame.size) {
+            button.setWantsLayer(true);
+            if let Some(layer) = button.layer() {
+                layer.addSublayer(&badge);
+            }
             blur.addSubview(&button);
         }
         window.ivars().content.get_or_init(|| Content {
             grid,
             search,
             title,
+            badge,
         });
         window
     }
 
     pub fn grid(&self) -> Option<&Retained<GridView>> {
         self.content().map(|content| &content.grid)
+    }
+
+    pub fn show_badge(&self, visible: bool) {
+        if let Some(content) = self.content() {
+            content.badge.setHidden(!visible);
+        }
     }
 
     fn content(&self) -> Option<&Content> {
@@ -407,6 +423,20 @@ fn settings_button(mtm: MainThreadMarker, container: NSSize) -> Option<Retained<
         NSAutoresizingMaskOptions::ViewMinXMargin | NSAutoresizingMaskOptions::ViewMinYMargin,
     );
     Some(button)
+}
+
+fn badge() -> Retained<CALayer> {
+    let layer = CALayer::new();
+    layer.setFrame(NSRect::new(
+        NSPoint::new(BUTTON_SIDE - BADGE_SIDE, 0.0),
+        NSSize::new(BADGE_SIDE, BADGE_SIDE),
+    ));
+    layer.setCornerRadius(BADGE_SIDE / 2.0);
+    layer.setBackgroundColor(Some(&NSColor::systemOrangeColor().CGColor()));
+    // Above the button's own image.
+    layer.setZPosition(1.0);
+    layer.setHidden(true);
+    layer
 }
 
 fn screen_under_mouse(mtm: MainThreadMarker) -> Option<Retained<NSScreen>> {

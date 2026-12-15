@@ -21,6 +21,7 @@ use objc2_foundation::{
 
 use crate::i18n::Text;
 use crate::settings::{COLUMNS, ICON_SIZE, ROWS, Settings};
+use crate::update::{self, Status};
 use crate::{hotkey, login_item, migrate};
 
 const TRACKPAD_SETTINGS: &str = "x-apple.systempreferences:com.apple.Trackpad-Settings.extension";
@@ -40,6 +41,10 @@ pub struct Ivars {
     shortcut: Retained<NSButton>,
     open_at_login: Retained<NSButton>,
     pinch: Retained<NSButton>,
+    check_updates: Retained<NSButton>,
+    /// Looks for an update or installs the one that was found.
+    update: Retained<NSButton>,
+    update_status: Retained<NSTextField>,
     current: Cell<Settings>,
     /// Present while the next key press becomes the shortcut.
     recorder: RefCell<Option<Retained<AnyObject>>>,
@@ -53,6 +58,8 @@ pub enum Event {
     RecordingStopped,
     SortByName,
     ImportLaunchpad,
+    /// Look for an update, or install the one that was found.
+    Update,
 }
 
 struct Slider {
@@ -94,9 +101,7 @@ define_class!(
         // The system's own pinch gesture has to be turned off there.
         #[unsafe(method(openTrackpadSettings:))]
         fn open_trackpad_settings(&self, _sender: &NSObject) {
-            if let Some(url) = NSURL::URLWithString(&NSString::from_str(TRACKPAD_SETTINGS)) {
-                NSWorkspace::sharedWorkspace().openURL(&url);
-            }
+            open_address(TRACKPAD_SETTINGS);
         }
 
         #[unsafe(method(sortByName:))]
@@ -107,6 +112,11 @@ define_class!(
         #[unsafe(method(importLaunchpad:))]
         fn import_launchpad(&self, _sender: &NSObject) {
             self.confirm(Text::ImportQuestion, Text::Import, Event::ImportLaunchpad);
+        }
+
+        #[unsafe(method(update:))]
+        fn update_clicked(&self, _sender: &NSObject) {
+            (self.ivars().on_event)(Event::Update);
         }
 
         #[unsafe(method(openAtLogin:))]
@@ -173,6 +183,24 @@ impl SettingsWindow {
                 ),
             )
         };
+        // SAFETY: as above.
+        let (check_updates, update) = unsafe {
+            (
+                NSButton::checkboxWithTitle_target_action(
+                    &Text::CheckUpdates.get(),
+                    None,
+                    None,
+                    mtm,
+                ),
+                NSButton::buttonWithTitle_target_action(&Text::CheckNow.get(), None, None, mtm),
+            )
+        };
+        check_updates.setEnabled(update::is_available());
+        let update_status = NSTextField::labelWithString(ns_string!(""), mtm);
+        let update_row = NSStackView::stackViewWithViews(
+            &NSArray::from_slice(&[as_view(&update), as_view(&update_status)]),
+            mtm,
+        );
         import.setEnabled(migrate::is_available());
         open_at_login.setEnabled(login_item::is_available());
         // SAFETY: as above.
@@ -210,6 +238,8 @@ impl SettingsWindow {
                 as_view(&trackpad),
                 as_view(&sort),
                 as_view(&import),
+                as_view(&check_updates),
+                as_view(&update_row),
                 as_view(&reset),
             ]),
             mtm,
@@ -235,6 +265,9 @@ impl SettingsWindow {
             shortcut,
             open_at_login,
             pinch,
+            check_updates,
+            update,
+            update_status,
             current: Cell::new(settings),
             recorder: RefCell::new(None),
             on_event: Box::new(on_event),
@@ -249,6 +282,7 @@ impl SettingsWindow {
             &**ivars.icon_size.control,
             &**ivars.show_names,
             &**ivars.pinch,
+            &**ivars.check_updates,
         ] {
             // SAFETY: `changed:` takes one object. Controls do not retain their
             // target, and both live as long as this object does.
@@ -264,6 +298,7 @@ impl SettingsWindow {
             (&trackpad, sel!(openTrackpadSettings:)),
             (&ivars.shortcut, sel!(record:)),
             (&ivars.open_at_login, sel!(openAtLogin:)),
+            (&ivars.update, sel!(update:)),
         ] {
             // SAFETY: as above, for these actions.
             unsafe {
@@ -289,6 +324,46 @@ impl SettingsWindow {
             ));
         }
         window.makeKeyAndOrderFront(None);
+    }
+
+    pub fn show_update(&self, status: &Status) {
+        let current = update::CURRENT;
+        let (text, action, enabled) = match status {
+            Status::Unknown => (format!("Rampa {current}"), Text::CheckNow, true),
+            Status::Checking => (Text::Checking.get().to_string(), Text::CheckNow, false),
+            Status::Latest => (
+                format!("Rampa {current} {}", Text::UpToDate.get()),
+                Text::CheckNow,
+                true,
+            ),
+            Status::Available(version) => (
+                format!("Rampa {version} {}", Text::UpdateAvailable.get()),
+                Text::Update,
+                true,
+            ),
+            Status::Installing => (Text::Updating.get().to_string(), Text::Update, false),
+        };
+        let ivars = self.ivars();
+        ivars
+            .update_status
+            .setStringValue(&NSString::from_str(&text));
+        ivars.update.setTitle(&action.get());
+        ivars.update.setEnabled(enabled && update::is_available());
+    }
+
+    /// Offers to install the update by hand.
+    pub fn show_update_failed(&self) {
+        let alert = NSAlert::new(self.mtm());
+        alert.setMessageText(&Text::UpdateFailed.get());
+        alert.setInformativeText(&Text::UpdateByHand.get());
+        alert.addButtonWithTitle(&Text::OpenDownloadPage.get());
+        alert.addButtonWithTitle(&Text::Cancel.get());
+        let answered = RcBlock::new(|answer: NSModalResponse| {
+            if answer == NSAlertFirstButtonReturn {
+                open_address(update::DOWNLOAD_PAGE);
+            }
+        });
+        alert.beginSheetModalForWindow_completionHandler(&self.ivars().window, Some(&answered));
     }
 
     /// Tells the user that something did not work out.
@@ -385,6 +460,7 @@ impl SettingsWindow {
             icon_size: u8::try_from(ivars.icon_size.get()).unwrap_or(*ICON_SIZE.end()),
             show_names: ivars.show_names.state() == NSControlStateValueOn,
             pinch: ivars.pinch.state() == NSControlStateValueOn,
+            check_updates: ivars.check_updates.state() == NSControlStateValueOn,
             hotkey: ivars.current.get().hotkey,
         }
     }
@@ -398,6 +474,9 @@ impl SettingsWindow {
             .show_names
             .setState(checkbox_state(settings.show_names));
         ivars.pinch.setState(checkbox_state(settings.pinch));
+        ivars
+            .check_updates
+            .setState(checkbox_state(settings.check_updates));
         // While recording, the button shows the prompt instead.
         if ivars.recorder.borrow().is_none() {
             let shortcut = hotkey::describe(settings.hotkey);
@@ -457,6 +536,12 @@ impl Slider {
         self.control.setDoubleValue(value as f64);
         let text = format!("{value}{}", self.unit);
         self.value.setStringValue(&NSString::from_str(&text));
+    }
+}
+
+fn open_address(address: &str) {
+    if let Some(url) = NSURL::URLWithString(&NSString::from_str(address)) {
+        NSWorkspace::sharedWorkspace().openURL(&url);
     }
 }
 
